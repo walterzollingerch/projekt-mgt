@@ -123,6 +123,41 @@ function mailOptionen(identitaet: McpIdentitaet, args: Record<string, unknown>):
   return { ohneMail: true }
 }
 
+/**
+ * `im_namen_von` — Schreiben für eine andere Person. Gedacht für den
+ * Abgleich mit einer zweiten Installation des Moduls: dort hat eine
+ * bestimmte Person die Aufgabe angelegt, geändert oder kommentiert,
+ * und hier soll dieselbe Person als Urheberin stehen — nicht der
+ * Zugang, über den der Abgleich läuft. Nur für Administratoren, und
+ * nur für nicht gesperrte Mitglieder des Projekts: so kann der Zugang
+ * niemandem etwas zuschreiben, der im Projekt gar nicht mitarbeitet.
+ * Die Zugriffsprüfung selbst läuft weiter über den Zugang.
+ */
+async function handelndePerson(
+  supabase: Db, identitaet: McpIdentitaet, args: Record<string, unknown>, projektIds: string[],
+): Promise<string> {
+  if (args.im_namen_von === undefined || args.im_namen_von === null) return identitaet.profile.id
+  const person = uuid(args, 'im_namen_von')
+  if (!istAdmin(identitaet)) throw new ToolFehler('Im Namen einer anderen Person schreiben dürfen nur Administratoren.')
+  if (person === identitaet.profile.id) return person
+  const { data: profil } = await supabase.from('profiles').select('id, is_blocked').eq('id', person).maybeSingle()
+  if (!profil || (profil as { is_blocked?: boolean }).is_blocked)
+    throw new ToolFehler('«im_namen_von»: Diese Person gibt es nicht oder sie ist gesperrt.')
+  for (const projektId of new Set(projektIds)) {
+    if (await istPersoenlichesProjekt(supabase, projektId))
+      throw new ToolFehler('«im_namen_von» gibt es in «Eigene Tasks» nicht.')
+    const { data: mitglied } = await supabase
+      .from('project_members').select('id').eq('project_id', projektId).eq('profile_id', person).maybeSingle()
+    if (!mitglied) throw new ToolFehler('«im_namen_von»: Die Person ist nicht Mitglied des Projekts.')
+  }
+  return person
+}
+
+const IM_NAMEN_VON_SCHEMA = {
+  type: 'string',
+  description: 'Nur für Administratoren, für den Abgleich zwischen zwei Installationen: Profil-ID der Person, die als Urheberin der Änderung gilt (muss Mitglied des Projekts sein). Im normalen Gebrauch weglassen.',
+} as const
+
 const OHNE_MAIL_SCHEMA = {
   type: 'boolean',
   description: 'Nur für Administratoren, für den Abgleich zwischen zwei Installationen: true unterdrückt alle E-Mails dieser Änderung. Im normalen Gebrauch weglassen.',
@@ -830,6 +865,7 @@ export const TOOLS: ToolDef[] = [
         parent_task_id: { type: 'string', description: 'Macht die Aufgabe zur Unter-Aufgabe dieser Aufgabe' },
         vertraulich: { type: 'boolean', description: 'Nur für Beteiligte sichtbar (zuständig, erstellt, Beobachter) und für Administratoren. Bei Unter-Aufgaben ohne Wirkung — sie folgen dem Mutter-Task.' },
         ohne_mail: OHNE_MAIL_SCHEMA,
+        im_namen_von: IM_NAMEN_VON_SCHEMA,
       },
       required: ['project_id', 'titel'],
       additionalProperties: false,
@@ -845,8 +881,9 @@ export const TOOLS: ToolDef[] = [
       if (args.vertraulich !== undefined && typeof args.vertraulich !== 'boolean')
         throw new ToolFehler('«vertraulich» muss true oder false sein.')
       const optionen = mailOptionen(identitaet, args)
+      const person = await handelndePerson(supabase, identitaet, args, [projectId])
 
-      const { task } = auspacken(await createTask(supabase, identitaet.profile.id, {
+      const { task } = auspacken(await createTask(supabase, person, {
         project_id: projectId,
         titel: args.titel,
         beschreibung: args.beschreibung,
@@ -880,6 +917,7 @@ export const TOOLS: ToolDef[] = [
         project_id: { type: 'string', description: 'Zielprojekt beim Umhängen' },
         vertraulich: { type: 'boolean', description: 'true = nur für Beteiligte und Administratoren sichtbar' },
         ohne_mail: OHNE_MAIL_SCHEMA,
+        im_namen_von: IM_NAMEN_VON_SCHEMA,
       },
       required: ['task_id'],
       additionalProperties: false,
@@ -918,7 +956,9 @@ export const TOOLS: ToolDef[] = [
       }
       if (Object.keys(eingabe).length === 0) throw new ToolFehler('Keine Änderungen angegeben.')
 
-      const { task } = auspacken(await updateTask(supabase, identitaet.profile.id, taskId, eingabe, mailOptionen(identitaet, args)))
+      const person = await handelndePerson(supabase, identitaet, args,
+        [bisher.project_id, ...(typeof eingabe.project_id === 'string' ? [eingabe.project_id] : [])])
+      const { task } = auspacken(await updateTask(supabase, person, taskId, eingabe, mailOptionen(identitaet, args)))
       const [ausgabe] = await tasksAusgeben(supabase, [task as unknown as RohTask])
       return { gespeichert: ausgabe }
     },
@@ -929,16 +969,17 @@ export const TOOLS: ToolDef[] = [
     beschreibung: 'Schliesst eine Aufgabe (= archiviert sie). Alle Projektmitglieder werden per E-Mail informiert. Offene Unter-Aufgaben müssen vorher geschlossen sein. Bei wiederkehrenden Aufgaben entsteht automatisch die nächste.',
     schema: {
       type: 'object',
-      properties: { task_id: { type: 'string' }, ohne_mail: OHNE_MAIL_SCHEMA },
+      properties: { task_id: { type: 'string' }, ohne_mail: OHNE_MAIL_SCHEMA, im_namen_von: IM_NAMEN_VON_SCHEMA },
       required: ['task_id'],
       additionalProperties: false,
     },
     nurLesen: false,
     async handler({ supabase, identitaet }, args) {
       const taskId = uuid(args, 'task_id')
-      await ladeTaskMitZugriff(supabase, identitaet, taskId)
+      const bisher = await ladeTaskMitZugriff(supabase, identitaet, taskId)
+      const person = await handelndePerson(supabase, identitaet, args, [bisher.project_id])
       const { task, folgeTask } = auspacken(
-        await updateTask(supabase, identitaet.profile.id, taskId, { action: 'schliessen' }, mailOptionen(identitaet, args))
+        await updateTask(supabase, person, taskId, { action: 'schliessen' }, mailOptionen(identitaet, args))
       )
       const ausgabe = await tasksAusgeben(
         supabase,
@@ -953,16 +994,17 @@ export const TOOLS: ToolDef[] = [
     beschreibung: 'Reaktiviert eine geschlossene Aufgabe. Die zuständige Person wird per E-Mail informiert.',
     schema: {
       type: 'object',
-      properties: { task_id: { type: 'string' }, ohne_mail: OHNE_MAIL_SCHEMA },
+      properties: { task_id: { type: 'string' }, ohne_mail: OHNE_MAIL_SCHEMA, im_namen_von: IM_NAMEN_VON_SCHEMA },
       required: ['task_id'],
       additionalProperties: false,
     },
     nurLesen: false,
     async handler({ supabase, identitaet }, args) {
       const taskId = uuid(args, 'task_id')
-      await ladeTaskMitZugriff(supabase, identitaet, taskId)
+      const bisher = await ladeTaskMitZugriff(supabase, identitaet, taskId)
+      const person = await handelndePerson(supabase, identitaet, args, [bisher.project_id])
       const { task } = auspacken(
-        await updateTask(supabase, identitaet.profile.id, taskId, { action: 'reaktivieren' }, mailOptionen(identitaet, args))
+        await updateTask(supabase, person, taskId, { action: 'reaktivieren' }, mailOptionen(identitaet, args))
       )
       const [ausgabe] = await tasksAusgeben(supabase, [task as unknown as RohTask])
       return { reaktiviert: ausgabe }
@@ -999,6 +1041,7 @@ export const TOOLS: ToolDef[] = [
         inform_profile_id: { type: 'string', description: 'Zusätzlich zu informierende Person (muss Projektmitglied sein)' },
         schliessen: { type: 'boolean', description: 'Schlussnotiz: die Aufgabe gleich schliessen und archivieren. Offene Unter-Aufgaben müssen vorher geschlossen sein; bei wiederkehrenden Aufgaben entsteht automatisch die nächste.' },
         ohne_mail: OHNE_MAIL_SCHEMA,
+        im_namen_von: IM_NAMEN_VON_SCHEMA,
       },
       required: ['task_id', 'text'],
       additionalProperties: false,
@@ -1006,9 +1049,10 @@ export const TOOLS: ToolDef[] = [
     nurLesen: false,
     async handler({ supabase, identitaet }, args) {
       const taskId = uuid(args, 'task_id')
-      await ladeTaskMitZugriff(supabase, identitaet, taskId)
+      const bisher = await ladeTaskMitZugriff(supabase, identitaet, taskId)
+      const person = await handelndePerson(supabase, identitaet, args, [bisher.project_id])
       const { note, watcherFehler, task, folgeTask, abschlussFehler } =
-        auspacken(await addTaskNote(supabase, identitaet.profile.id, taskId, {
+        auspacken(await addTaskNote(supabase, person, taskId, {
           text: args.text,
           inform_profile_id: args.inform_profile_id,
           schliessen: args.schliessen,

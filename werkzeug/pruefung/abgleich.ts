@@ -12,6 +12,8 @@
 //     vertrauliche Aufgaben nur für Beteiligte
 //   • ohne_mail: nur für Administratoren, und dann geht wirklich
 //     keine Mail hinaus
+//   • im_namen_von (v1.26.0): nur für Administratoren, nur für
+//     nicht gesperrte Mitglieder des Projekts
 //
 // Die Werkzeuge laufen direkt (TOOLS[…].handler) über supabase-js
 // → Hülle → PostgREST → Postgres, also durch dieselbe Fachlogik
@@ -206,12 +208,36 @@ try {
   pruefe('… und die Änderungen stehen in der Datenbank',
     sql(`SELECT titel || '/' || status FROM tasks WHERE id = '${ids[2]}'`) === 'Aufgabe 3 still/offen' && sql(`SELECT status FROM tasks WHERE id = '${ids[3]}'`) === 'geschlossen')
 
+  // 5b. im_namen_von (A ist hier Administrator, B gewöhnliches Mitglied)
+  const anmassung = await ruf(PROFIL_B, 'add_note', { task_id: ids[0], text: 'angeblich von A', im_namen_von: PROFIL_A })
+  pruefe('im_namen_von als Nicht-Admin wird abgelehnt, nichts geschrieben', /Administratoren/.test(anmassung.FEHLER ?? '') && sql(`SELECT count(*) FROM task_notes WHERE text = 'angeblich von A'`) === '0', anmassung)
+  pruefe('im_namen_von: keine UUID wird abgelehnt', !!(await ruf(PROFIL_A, 'close_task', { task_id: ids[0], im_namen_von: 'Person B' })).FEHLER)
+  pruefe('im_namen_von: unbekannte Person wird abgelehnt', /gibt es nicht/.test((await ruf(PROFIL_A, 'close_task', { task_id: ids[0], im_namen_von: 'bbbbbbbb-0000-4000-8000-00000000ffff' })).FEHLER ?? ''))
+  mails = 0
+  const fuerBAngelegt = await ruf(PROFIL_A, 'create_task', { project_id: PROJEKT, titel: 'Von B, über A', assignee_id: PROFIL_A, im_namen_von: PROFIL_B, ohne_mail: true })
+  pruefe('im_namen_von: create_task nennt B als Urheberin', fuerBAngelegt.angelegt?.erstellt_von?.id === PROFIL_B, fuerBAngelegt)
+  const vonB = fuerBAngelegt.angelegt?.id
+  await ruf(PROFIL_A, 'add_note', { task_id: vonB, text: 'Notiz von B', im_namen_von: PROFIL_B, ohne_mail: true })
+  pruefe('im_namen_von: add_note schreibt B als Autorin', sql(`SELECT author_id FROM task_notes WHERE text = 'Notiz von B'`) === PROFIL_B)
+  const geaendertFuerB = await ruf(PROFIL_A, 'update_task', { task_id: vonB, titel: 'Von B geändert', im_namen_von: PROFIL_B, ohne_mail: true })
+  pruefe('im_namen_von: update_task gelingt', geaendertFuerB.gespeichert?.titel === 'Von B geändert', geaendertFuerB)
+  await ruf(PROFIL_A, 'close_task', { task_id: vonB, im_namen_von: PROFIL_B, ohne_mail: true })
+  pruefe('im_namen_von: close_task schreibt B als Schliessende', sql(`SELECT status || '/' || closed_by FROM tasks WHERE id = '${vonB}'`) === `geschlossen/${PROFIL_B}`)
+  pruefe('im_namen_von: reopen_task gelingt', !(await ruf(PROFIL_A, 'reopen_task', { task_id: vonB, im_namen_von: PROFIL_B, ohne_mail: true })).FEHLER)
+  pruefe('im_namen_von mit ohne_mail: keine Mail', mails === 0, mails)
+  await ruf(PROFIL_A, 'add_note', { task_id: vonB, text: 'laute Notiz von B', im_namen_von: PROFIL_B })
+  pruefe('im_namen_von ohne ohne_mail: A (zuständig) bekommt die Mail, als käme sie von B', mails === 1, mails)
+  sql(`UPDATE profiles SET is_blocked = true WHERE id = '${PROFIL_B}'`)
+  pruefe('im_namen_von: gesperrte Person wird abgelehnt', /gesperrt/.test((await ruf(PROFIL_A, 'add_note', { task_id: vonB, text: 'x', im_namen_von: PROFIL_B })).FEHLER ?? ''))
+  sql(`UPDATE profiles SET is_blocked = false WHERE id = '${PROFIL_B}'`)
+
   // 6. Ohne Mitgliedschaft kein Blick in die Notizen des Projekts (zuletzt, weil es B aus dem Projekt nimmt)
   sql(`UPDATE tasks SET assignee_id = '${PROFIL_A}' WHERE assignee_id = '${PROFIL_B}'`)
   sql(`DELETE FROM task_watchers WHERE profile_id = '${PROFIL_B}'`)
   sql(`DELETE FROM project_members WHERE project_id = '${PROJEKT}' AND profile_id = '${PROFIL_B}'`)
   const fremd = await ruf(PROFIL_B, 'list_notes', { project_id: PROJEKT })
   pruefe('list_notes ohne Zugriff auf das Projekt wird abgelehnt', !!fremd.FEHLER && !fremd.notizen, fremd.anzahl)
+  pruefe('im_namen_von: wer nicht Mitglied des Projekts ist, wird abgelehnt', /nicht Mitglied/.test((await ruf(PROFIL_A, 'add_note', { task_id: ids[0], text: 'x', im_namen_von: PROFIL_B })).FEHLER ?? ''))
 } finally {
   huelle.close()
 }

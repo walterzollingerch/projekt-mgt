@@ -321,6 +321,7 @@ Läuft das Modul in zwei Apps mit je eigener Datenbank, kann die eine die Projek
 - **Blättern:** `list_tasks` und `list_notes` nehmen `offset` und melden `weitere` und `naechster_offset`.
 - **`list_notes`:** die Notizen aller Aufgaben eines Projekts, auf Wunsch `seit` einem Zeitpunkt, mit `task_id` und `autor_id`. Notizen vertraulicher Aufgaben sieht nur, wer beteiligt ist. `get_task` nennt je Notiz ebenfalls die `autor_id`.
 - **`ohne_mail: true`** an `create_task`, `update_task`, `close_task`, `reopen_task` und `add_note`: schreibt ohne jede Benachrichtigung. **Nur für Administratoren** — sonst könnte jeder Zugang Aufgaben ändern, ohne dass die Betroffenen es erfahren. Gedacht für Änderungen, die in der anderen Installation schon gemeldet wurden.
+- **`im_namen_von: <Profil-ID>`** an denselben fünf Werkzeugen (ab v1.26.0): die Änderung gilt als von dieser Person gemacht, sie steht als Urheberin der Aufgabe, als Autorin der Notiz oder als Schliessende. **Nur für Administratoren**, und nur für nicht gesperrte Mitglieder des Projekts; in «Eigene Tasks» gibt es das nicht. Die Zugriffsprüfung läuft weiter über den Zugang. Gedacht für den Rückweg eines Abgleichs: Was jemand in der anderen Installation getan hat, soll hier nicht dem Zugang des Abgleichs zugeschrieben werden.
 
 Eine Migration braucht das nicht. Geprüft wird es mit
 
