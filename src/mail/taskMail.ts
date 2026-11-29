@@ -61,6 +61,9 @@ const VERTRAULICH_HINWEIS =
 // den Aufruf und erzeugte doppelte Aufgaben und doppelte Notizen —
 // Notizen sind unveränderlich und lassen sich nicht mehr entfernen.
 async function sendProjektMgtMail(params: PortalMailParams): Promise<boolean> {
+  // Die App führt ihre eigene Benachrichtigung (host.mails = false):
+  // still nichts senden, ohne Eintrag im Fehlerprotokoll.
+  if (hostLesen().mails === false) return false
   try {
     return await sendeUeberResend(params)
   } catch (fehler) {

@@ -1,6 +1,7 @@
 import type { Db } from '../typen'
 import { sendTagesmail, type TagesmailTask } from '../mail/taskMail'
 import { hatFaelligkeit } from './faelligkeit'
+import { hostLesen } from '../host'
 
 // ============================================================
 // Tägliche Aufgaben-Mail.
@@ -156,6 +157,10 @@ export async function tagesmailVersenden(db: Db, optionen: TagesmailOptionen = {
   const grenze = faelligkeitsGrenze(stichtag)
   const ergebnis: TagesmailErgebnis = {
     stichtag, grenze, abonnenten: 0, gesendet: 0, ohneAufgaben: 0, uebersprungen: 0, fehlgeschlagen: 0,
+  }
+
+  if (hostLesen().mails === false) {
+    return { ...ergebnis, hinweis: 'Mailversand des Moduls ist abgeschaltet (host.mails = false).' }
   }
 
   if (istWochenende(stichtag) && !optionen.erzwingen) {

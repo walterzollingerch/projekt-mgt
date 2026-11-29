@@ -58,6 +58,17 @@ export interface ProjektMgtHost {
   }
 
   /**
+   * Mailversand des Moduls. Standard: an. Mit `false` verschickt das
+   * Modul gar nichts — keine Zuweisungs-, Änderungs-, Notiz- und
+   * Abschluss-Mails und keine Tagesmail. Für Apps, die ihre eigene
+   * Benachrichtigung führen und die Aufgaben dort mit aufnehmen
+   * (Zermatt Unplugged: Mail von Kollab). Die Oberfläche bekommt
+   * denselben Entscheid als Prop `ohneTagesmail`, weil Client-
+   * Komponenten diese serverseitige Konfiguration nicht kennen.
+   */
+  mails?: boolean
+
+  /**
    * Überschreibungen einzelner Beschriftungen. Schlüssel sind die
    * deutschen Originaltexte. Wird in Phase 2 von der Oberfläche
    * benutzt; heute noch ohne Wirkung.

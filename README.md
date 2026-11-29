@@ -122,6 +122,12 @@ Angelegt wird es an drei Stellen: einmalig bei der Migration für alle Berechtig
 
 Die Spalte `persoenlich_fuer` muss eine Seite dagegen **nicht** mitladen. Die Oberfläche erkennt das persönliche Projekt auch an der fehlenden Firma — die beiden Kennzeichen sind dank des CHECK gleichwertig. Wer nur einzelne Spalten auswählt statt `*`, bekommt trotzdem die richtige Darstellung: eigener Block zuoberst statt einer Gruppe «Ohne Firma» mitten in der Liste.
 
+## Mailversand abschalten
+
+Seit v1.24 kann eine App den Mailversand des Moduls ganz abschalten: `projektMgtKonfigurieren({ …, mails: false })`. Dann verschickt das Modul nichts — keine Zuweisungs-, Änderungs-, Notiz- und Abschluss-Mails, keine Mitglieder-Mail und keine Tagesmail (`tagesmailVersenden` kehrt mit einem Hinweis zurück). Die Übersichtsseite gibt `<AufgabenClient ohneTagesmail />` mit, damit das Häkchen «Tägliche Mail» nicht erscheint; die Oberfläche ist eine Client-Komponente und kennt die serverseitige Konfiguration nicht.
+
+Gedacht für Apps, die ihre eigene Benachrichtigung führen und die fälligen Aufgaben dort aufnehmen (Zermatt Unplugged: die Mail von Kollab). Ohne die Angabe bleibt alles wie bisher; Portal und Terramay müssen nichts ändern.
+
 ## Tägliche Aufgaben-Mail
 
 In der Übersicht steht unter dem Titel das Häkchen **«Tägliche Mail mit meinen offenen Aufgaben»**. Wer es setzt, bekommt an jedem Arbeitstag eine Mail mit allen ihm zugewiesenen offenen Aufgaben, in zwei Abschnitten:

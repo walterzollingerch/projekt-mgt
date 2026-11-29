@@ -100,6 +100,9 @@ interface AufgabenClientProps {
   /** Unter welchem Pfad die Modul-Seiten in dieser App hängen
    *  (Portal `/aufgaben`, Terramay `/dashboard/projekte`). */
   basisPfad?: string
+  /** Schalter «Tägliche Mail» weglassen — für Apps, die den
+   *  Mailversand des Moduls abgeschaltet haben (host.mails = false). */
+  ohneTagesmail?: boolean
 }
 
 const emptyProjektForm = { name: '', company_id: '', beschreibung: '', member_ids: [] as string[] }
@@ -141,7 +144,7 @@ function sucheEscapen(q: string): string {
   return q.replace(/[,()"\\%_]/g, ' ').trim()
 }
 
-export default function AufgabenClient({ initialProjects, initialOffeneTasks, folders, tags, companies, profiles, isManager, userId, basisPfad = '/aufgaben', texte }: AufgabenClientProps) {
+export default function AufgabenClient({ initialProjects, initialOffeneTasks, folders, tags, companies, profiles, isManager, userId, basisPfad = '/aufgaben', texte, ohneTagesmail = false }: AufgabenClientProps) {
   const txt = machT(texte)
   const [mitgliedFilter, setMitgliedFilter] = useState(leererPersonenFilter)
   const labels = faelligLabels(txt)
@@ -211,6 +214,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
   const [tagesmailSpeichert, setTagesmailSpeichert] = useState(false)
 
   useEffect(() => {
+    if (ohneTagesmail) return
     let abgebrochen = false
     void (async () => {
       const { data, error } = await supabase
