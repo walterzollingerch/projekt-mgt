@@ -89,6 +89,9 @@ for _ in $(seq 1 60); do
 done
 curl -fsS "http://127.0.0.1:${REST_PORT}/mcp_tokens?limit=1" >/dev/null
 
-echo "▶ Angriff und Gegenproben"
+# Derselbe Aufbau trägt auch andere Prüfungen des MCP-Servers
+# (npm run abgleich-pruefen): PRUEFUNG_SKRIPT wählt, was läuft.
+SKRIPT=${PRUEFUNG_SKRIPT:-werkzeug/pruefung/kontingent.ts}
+echo "▶ Prüfung: $SKRIPT"
 POSTGREST_URL="http://127.0.0.1:${REST_PORT}" DB_CONTAINER="$DB" \
-  npx --yes tsx@4 werkzeug/pruefung/kontingent.ts
+  npx --yes tsx@4 "$SKRIPT"

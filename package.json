@@ -1,6 +1,6 @@
 {
   "name": "@tomtalent/projekt-mgt",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "private": false,
   "description": "Projekt-Mgt — Projekte, Aufgaben, Ordner, Tags, Notizen und MCP-Zugang. Geteilt zwischen TT Portal und Terramay.",
   "type": "module",
@@ -24,6 +24,7 @@
     "texte-pruefen": "node werkzeug/texte-pruefen.mjs",
     "rechte-pruefen": "bash werkzeug/rechte-pruefen.sh",
     "kontingent-pruefen": "bash werkzeug/kontingent-pruefen.sh",
+    "abgleich-pruefen": "PRUEFUNG_SKRIPT=werkzeug/pruefung/abgleich.ts bash werkzeug/kontingent-pruefen.sh",
     "screening-pruefen": "npx --yes tsx@4 werkzeug/screening-pruefen.ts"
   },
   "peerDependencies": {

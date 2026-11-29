@@ -312,6 +312,24 @@ npm run kontingent-pruefen
 
 Es braucht nur Docker, baut Postgres, PostgREST und den MCP-Server dieses Moduls auf und spielt den Angriff nach: den Stapel, den zu grossen Rumpf und 40 gleichzeitige Einzelanfragen fünf Aufrufe unter der Grenze — danach müssen genau fünf durchgekommen und der Zähler genau 300 sein. Dazu die Gegenproben: ein echter Client der offiziellen MCP-SDK (Handschlag, `tools/list`, `tools/call`), zehn Aufrufe nacheinander, die Grenze pro Person, die Kennung pro Aufruf für die App-Werkzeuge, der Fail-open-Weg — und zur Sicherheit, dass die Prüfung etwas prüft, dasselbe Szenario noch einmal mit dem alten Muster, das die Grenze reisst. Wer am Protokoll, am Kontingent oder an der Stapelbehandlung etwas ändert, lässt es laufen.
 
+## Abgleich zwischen zwei Installationen (ab v1.25.0)
+
+Läuft das Modul in zwei Apps mit je eigener Datenbank, kann die eine die Projekte der anderen über deren MCP-Zugang spiegeln (das Zermatt-Tool tut das mit den Projekten des TT Portals). Der MCP-Server bringt dafür mit:
+
+- **Zeitpunkte und Urheber in jeder Aufgabe:** `erstellt_von`, `erstellt_am`, `geaendert_am`.
+- **`list_tasks` mit `geaendert_seit`** (ISO 8601): nur was sich seither geändert hat, älteste Änderung zuerst. Neue Notizen, Tags und Beobachter ändern die Aufgabe nicht und fallen nicht darunter; gelöschte Aufgaben fehlen einfach. Ein Abgleich braucht darum neben dem laufenden Abruf weiterhin einen vollständigen Durchgang.
+- **Blättern:** `list_tasks` und `list_notes` nehmen `offset` und melden `weitere` und `naechster_offset`.
+- **`list_notes`:** die Notizen aller Aufgaben eines Projekts, auf Wunsch `seit` einem Zeitpunkt, mit `task_id` und `autor_id`. Notizen vertraulicher Aufgaben sieht nur, wer beteiligt ist. `get_task` nennt je Notiz ebenfalls die `autor_id`.
+- **`ohne_mail: true`** an `create_task`, `update_task`, `close_task`, `reopen_task` und `add_note`: schreibt ohne jede Benachrichtigung. **Nur für Administratoren** — sonst könnte jeder Zugang Aufgaben ändern, ohne dass die Betroffenen es erfahren. Gedacht für Änderungen, die in der anderen Installation schon gemeldet wurden.
+
+Eine Migration braucht das nicht. Geprüft wird es mit
+
+```bash
+npm run abgleich-pruefen
+```
+
+(derselbe Docker-Aufbau wie `kontingent-pruefen`, mit einer Mail-Attrappe, die zählt statt sendet).
+
 ## Änderung ausliefern
 
 1. Hier ändern, `npm run typecheck`

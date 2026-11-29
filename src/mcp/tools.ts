@@ -92,6 +92,42 @@ function auspacken<T>(result: Result<T>): T {
   return result.data
 }
 
+/** Zeitpunkt-Parameter (ISO 8601) prüfen und vereinheitlichen */
+function zeitpunkt(args: Record<string, unknown>, key: string): string | null {
+  const v = args[key]
+  if (v === undefined || v === null) return null
+  if (typeof v !== 'string' || Number.isNaN(Date.parse(v)))
+    throw new ToolFehler(`«${key}» muss ein Zeitpunkt im Format ISO 8601 sein, z. B. 2026-11-29T10:00:00Z.`)
+  return new Date(v).toISOString()
+}
+
+/** Blätter-Parameter: wie viele Treffer überspringen */
+function versatz(args: Record<string, unknown>): number {
+  const v = args.offset
+  if (v === undefined || v === null) return 0
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new ToolFehler('«offset» muss eine ganze Zahl ab 0 sein.')
+  return v
+}
+
+/**
+ * `ohne_mail` — Schreiben ohne Benachrichtigung. Gedacht für den
+ * Abgleich mit einer zweiten Installation des Moduls: dort hat die
+ * Änderung ihre Mail schon ausgelöst, eine zweite von hier wäre
+ * doppelt. Nur für Administratoren — sonst könnte jeder Zugang
+ * Aufgaben ändern, ohne dass die Betroffenen es erfahren.
+ */
+function mailOptionen(identitaet: McpIdentitaet, args: Record<string, unknown>): { ohneMail?: boolean } {
+  if (args.ohne_mail === undefined || args.ohne_mail === false) return {}
+  if (args.ohne_mail !== true) throw new ToolFehler('«ohne_mail» muss true oder false sein.')
+  if (!istAdmin(identitaet)) throw new ToolFehler('Ohne Benachrichtigung schreiben dürfen nur Administratoren.')
+  return { ohneMail: true }
+}
+
+const OHNE_MAIL_SCHEMA = {
+  type: 'boolean',
+  description: 'Nur für Administratoren, für den Abgleich zwischen zwei Installationen: true unterdrückt alle E-Mails dieser Änderung. Im normalen Gebrauch weglassen.',
+} as const
+
 /** Heutiges Datum in Schweizer Zeit als YYYY-MM-DD */
 function heute(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' })
@@ -117,6 +153,9 @@ interface RohTask {
   project_id: string
   assignee_id?: string | null
   vertraulich?: boolean
+  created_by?: string | null
+  created_at?: string | null
+  updated_at?: string | null
 }
 
 type NamenKarte = Map<string, string>
@@ -142,13 +181,19 @@ function taskAusgabe(t: RohTask, projekte: NamenKarte, personen: NamenKarte, ord
     ist_unter_task: !!t.parent_task_id,
     mutter_task_id: t.parent_task_id ?? null,
     geschlossen_am: t.closed_at ?? null,
+    // Für den Abgleich mit einer zweiten Installation: wer die Aufgabe
+    // erstellt hat und wann sie zuletzt geändert wurde. Tags, Notizen
+    // und Beobachter ändern `geaendert_am` nicht.
+    erstellt_von: t.created_by ? { id: t.created_by, name: personen.get(t.created_by) ?? null } : null,
+    erstellt_am: t.created_at ?? null,
+    geaendert_am: t.updated_at ?? null,
   }
 }
 
 /** Projekt-, Personen-, Ordnernamen und Tags für eine Task-Liste nachladen */
 async function namenLaden(supabase: Db, tasks: RohTask[]) {
   const projektIds = [...new Set(tasks.map(t => t.project_id))]
-  const personIds = [...new Set(tasks.map(t => t.assignee_id).filter((x): x is string => !!x))]
+  const personIds = [...new Set(tasks.flatMap(t => [t.assignee_id, t.created_by]).filter((x): x is string => !!x))]
   const ordnerIds = [...new Set(tasks.map(t => t.folder_id).filter((x): x is string => !!x))]
   const taskIds = tasks.map(t => t.id)
 
@@ -220,7 +265,7 @@ async function taskIdsMitTags(supabase: Db, tagIds: string[]): Promise<string[]>
   return [...new Set((data ?? []).map(z => z.task_id))]
 }
 
-const TASK_FELDER = 'id, project_id, titel, beschreibung, assignee_id, due_date, status, wiederholung, parent_task_id, folder_id, vertraulich, closed_at'
+const TASK_FELDER = 'id, project_id, titel, beschreibung, assignee_id, due_date, status, wiederholung, parent_task_id, folder_id, vertraulich, closed_at, created_by, created_at, updated_at'
 
 /**
  * Wertliste für den PostgREST-Filter `not.in`. Wird für die
@@ -405,12 +450,16 @@ export const TOOLS: ToolDef[] = [
         faellig_bis: { type: 'string', description: 'Nur Aufgaben mit Fälligkeit bis und mit diesem Datum (YYYY-MM-DD) — dazu die ohne Fälligkeitsdatum' },
         faellig_ab: { type: 'string', description: 'Nur Aufgaben mit Fälligkeit ab diesem Datum (YYYY-MM-DD); Aufgaben ohne Datum fallen hier weg' },
         nur_ohne_faelligkeit: { type: 'boolean', description: 'Nur Aufgaben ohne Fälligkeitsdatum' },
+        geaendert_seit: { type: 'string', description: 'Nur Aufgaben, die nach diesem Zeitpunkt (ISO 8601) geändert wurden — sortiert nach Änderungszeit, älteste zuerst. Für Abgleiche; meist zusammen mit status: "alle". Neue Notizen, Tags und Beobachter zählen nicht als Änderung der Aufgabe (Notizen: list_notes).' },
         limit: { type: 'number', description: 'Maximale Anzahl (Standard 50, höchstens 200)' },
+        offset: { type: 'number', description: 'So viele Treffer überspringen — zum Blättern, wenn das Ergebnis «weitere: true» meldet' },
       },
       additionalProperties: false,
     },
     nurLesen: true,
     async handler({ supabase, identitaet }, args) {
+      const seit = zeitpunkt(args, 'geaendert_seit')
+      const offset = versatz(args)
       let q = supabase.from('tasks').select(TASK_FELDER)
 
       if (typeof args.project_id === 'string') {
@@ -457,12 +506,25 @@ export const TOOLS: ToolDef[] = [
       if (typeof args.faellig_ab === 'string') q = q.gte('due_date', args.faellig_ab)
       if (args.nur_ohne_faelligkeit === true) q = q.is('due_date', null)
 
+      if (seit) q = q.gt('updated_at', seit)
+
       const limit = Math.min(typeof args.limit === 'number' && args.limit > 0 ? args.limit : 50, 200)
-      const { data, error } = await q.order('due_date', { ascending: true, nullsFirst: true }).limit(limit)
+      // Die ID als letzter Schlüssel hält die Reihenfolge beim Blättern stabil
+      q = seit
+        ? q.order('updated_at', { ascending: true })
+        : q.order('due_date', { ascending: true, nullsFirst: true })
+      const { data, error } = await q.order('id', { ascending: true }).range(offset, offset + limit - 1)
       if (error) throw new ToolFehler('Aufgaben konnten nicht geladen werden.')
 
       const aufgaben = await tasksAusgeben(supabase, (data ?? []) as RohTask[])
-      return { aufgaben, anzahl: aufgaben.length, hinweis: aufgaben.length === limit ? `Es wurden ${limit} Treffer zurückgegeben — es kann weitere geben.` : undefined }
+      const weitere = aufgaben.length === limit
+      return {
+        aufgaben,
+        anzahl: aufgaben.length,
+        weitere,
+        naechster_offset: weitere ? offset + limit : undefined,
+        hinweis: weitere ? `Es wurden ${limit} Treffer zurückgegeben — es kann weitere geben (offset: ${offset + limit}).` : undefined,
+      }
     },
   },
 
@@ -504,12 +566,82 @@ export const TOOLS: ToolDef[] = [
           text: n.text,
           anhang: n.file_name ?? null,
           autor: (n.author as unknown as { full_name: string } | null)?.full_name ?? null,
+          autor_id: (n.author as unknown as { id: string } | null)?.id ?? null,
           erfasst_am: n.created_at,
         })),
         beobachter: (watchers ?? [])
           .map(w => w.profile as unknown as { id: string; full_name: string } | null)
           .filter((p): p is { id: string; full_name: string } => !!p)
           .map(p => ({ id: p.id, name: p.full_name })),
+      }
+    },
+  },
+
+  {
+    name: 'list_notes',
+    beschreibung: 'Listet die Notizen aller Aufgaben eines Projekts in chronologischer Reihenfolge, auf Wunsch nur jene seit einem Zeitpunkt. Notizen sind unveränderlich — «seit» liefert darum genau das Neue. Gedacht für Abgleiche und für den Überblick «was ist in diesem Projekt zuletzt gelaufen»; die Notizen einer einzelnen Aufgabe liefert get_task.',
+    schema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string' },
+        seit: { type: 'string', description: 'Nur Notizen, die nach diesem Zeitpunkt (ISO 8601) erfasst wurden' },
+        limit: { type: 'number', description: 'Maximale Anzahl (Standard 100, höchstens 500)' },
+        offset: { type: 'number', description: 'So viele Treffer überspringen — zum Blättern, wenn das Ergebnis «weitere: true» meldet' },
+      },
+      required: ['project_id'],
+      additionalProperties: false,
+    },
+    nurLesen: true,
+    async handler({ supabase, identitaet }, args) {
+      const projectId = uuid(args, 'project_id')
+      await verlangeProjektZugriff(supabase, identitaet, projectId)
+      const seit = zeitpunkt(args, 'seit')
+      const offset = versatz(args)
+      const limit = Math.min(typeof args.limit === 'number' && args.limit > 0 ? args.limit : 100, 500)
+
+      // Aufgaben des Projekts, die der Aufrufer sehen darf (vertrauliche
+      // nur als Beteiligter; Admins alle)
+      let tq = supabase.from('tasks').select('id').eq('project_id', projectId).limit(5000)
+      const filter = await vertraulichFilter(supabase, identitaet)
+      if (filter) tq = tq.or(filter)
+      const { data: tasks, error: taskFehler } = await tq
+      if (taskFehler) throw new ToolFehler('Notizen konnten nicht geladen werden.')
+      const taskIds = (tasks ?? []).map(t => t.id)
+
+      // In Portionen abfragen — eine `in`-Liste mit Hunderten IDs
+      // sprengt die Länge der Abfrage
+      type Zeile = { id: string; task_id: string; text: string; file_name: string | null; created_at: string; author: unknown }
+      const zeilen: Zeile[] = []
+      for (let i = 0; i < taskIds.length; i += 100) {
+        let nq = supabase
+          .from('task_notes')
+          .select('id, task_id, text, file_name, created_at, author:profiles!task_notes_author_id_fkey(id, full_name)')
+          .in('task_id', taskIds.slice(i, i + 100))
+        if (seit) nq = nq.gt('created_at', seit)
+        const { data, error } = await nq.order('created_at', { ascending: true }).limit(offset + limit + 1)
+        if (error) throw new ToolFehler('Notizen konnten nicht geladen werden.')
+        zeilen.push(...((data ?? []) as unknown as Zeile[]))
+      }
+      zeilen.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+      const seite = zeilen.slice(offset, offset + limit)
+      const weitere = zeilen.length > offset + limit
+
+      return {
+        notizen: seite.map(n => {
+          const autor = n.author as { id: string; full_name: string } | null
+          return {
+            id: n.id,
+            task_id: n.task_id,
+            text: n.text,
+            anhang: n.file_name ?? null,
+            autor: autor?.full_name ?? null,
+            autor_id: autor?.id ?? null,
+            erfasst_am: n.created_at,
+          }
+        }),
+        anzahl: seite.length,
+        weitere,
+        naechster_offset: weitere ? offset + limit : undefined,
       }
     },
   },
@@ -697,6 +829,7 @@ export const TOOLS: ToolDef[] = [
         tag_ids: { type: 'array', items: { type: 'string' }, description: 'Tags der Aufgabe (IDs aus list_tags; müssen zur Firma des Projekts gehören)' },
         parent_task_id: { type: 'string', description: 'Macht die Aufgabe zur Unter-Aufgabe dieser Aufgabe' },
         vertraulich: { type: 'boolean', description: 'Nur für Beteiligte sichtbar (zuständig, erstellt, Beobachter) und für Administratoren. Bei Unter-Aufgaben ohne Wirkung — sie folgen dem Mutter-Task.' },
+        ohne_mail: OHNE_MAIL_SCHEMA,
       },
       required: ['project_id', 'titel'],
       additionalProperties: false,
@@ -711,6 +844,7 @@ export const TOOLS: ToolDef[] = [
         await ladeTaskMitZugriff(supabase, identitaet, uuid(args, 'parent_task_id'))
       if (args.vertraulich !== undefined && typeof args.vertraulich !== 'boolean')
         throw new ToolFehler('«vertraulich» muss true oder false sein.')
+      const optionen = mailOptionen(identitaet, args)
 
       const { task } = auspacken(await createTask(supabase, identitaet.profile.id, {
         project_id: projectId,
@@ -723,7 +857,7 @@ export const TOOLS: ToolDef[] = [
         tag_ids: 'tag_ids' in args ? tagIdsAusArgs(args) : undefined,
         parent_task_id: args.parent_task_id,
         vertraulich: args.vertraulich,
-      }))
+      }, optionen))
       const [ausgabe] = await tasksAusgeben(supabase, [task as unknown as RohTask])
       return { angelegt: ausgabe }
     },
@@ -745,6 +879,7 @@ export const TOOLS: ToolDef[] = [
         tag_ids: { type: 'array', items: { type: 'string' }, description: 'Ersetzt die Tags der Aufgabe (leere Liste = alle Tags entfernen)' },
         project_id: { type: 'string', description: 'Zielprojekt beim Umhängen' },
         vertraulich: { type: 'boolean', description: 'true = nur für Beteiligte und Administratoren sichtbar' },
+        ohne_mail: OHNE_MAIL_SCHEMA,
       },
       required: ['task_id'],
       additionalProperties: false,
@@ -783,7 +918,7 @@ export const TOOLS: ToolDef[] = [
       }
       if (Object.keys(eingabe).length === 0) throw new ToolFehler('Keine Änderungen angegeben.')
 
-      const { task } = auspacken(await updateTask(supabase, identitaet.profile.id, taskId, eingabe))
+      const { task } = auspacken(await updateTask(supabase, identitaet.profile.id, taskId, eingabe, mailOptionen(identitaet, args)))
       const [ausgabe] = await tasksAusgeben(supabase, [task as unknown as RohTask])
       return { gespeichert: ausgabe }
     },
@@ -794,7 +929,7 @@ export const TOOLS: ToolDef[] = [
     beschreibung: 'Schliesst eine Aufgabe (= archiviert sie). Alle Projektmitglieder werden per E-Mail informiert. Offene Unter-Aufgaben müssen vorher geschlossen sein. Bei wiederkehrenden Aufgaben entsteht automatisch die nächste.',
     schema: {
       type: 'object',
-      properties: { task_id: { type: 'string' } },
+      properties: { task_id: { type: 'string' }, ohne_mail: OHNE_MAIL_SCHEMA },
       required: ['task_id'],
       additionalProperties: false,
     },
@@ -803,7 +938,7 @@ export const TOOLS: ToolDef[] = [
       const taskId = uuid(args, 'task_id')
       await ladeTaskMitZugriff(supabase, identitaet, taskId)
       const { task, folgeTask } = auspacken(
-        await updateTask(supabase, identitaet.profile.id, taskId, { action: 'schliessen' })
+        await updateTask(supabase, identitaet.profile.id, taskId, { action: 'schliessen' }, mailOptionen(identitaet, args))
       )
       const ausgabe = await tasksAusgeben(
         supabase,
@@ -818,7 +953,7 @@ export const TOOLS: ToolDef[] = [
     beschreibung: 'Reaktiviert eine geschlossene Aufgabe. Die zuständige Person wird per E-Mail informiert.',
     schema: {
       type: 'object',
-      properties: { task_id: { type: 'string' } },
+      properties: { task_id: { type: 'string' }, ohne_mail: OHNE_MAIL_SCHEMA },
       required: ['task_id'],
       additionalProperties: false,
     },
@@ -827,7 +962,7 @@ export const TOOLS: ToolDef[] = [
       const taskId = uuid(args, 'task_id')
       await ladeTaskMitZugriff(supabase, identitaet, taskId)
       const { task } = auspacken(
-        await updateTask(supabase, identitaet.profile.id, taskId, { action: 'reaktivieren' })
+        await updateTask(supabase, identitaet.profile.id, taskId, { action: 'reaktivieren' }, mailOptionen(identitaet, args))
       )
       const [ausgabe] = await tasksAusgeben(supabase, [task as unknown as RohTask])
       return { reaktiviert: ausgabe }
@@ -863,6 +998,7 @@ export const TOOLS: ToolDef[] = [
         text: { type: 'string', description: 'Höchstens 5000 Zeichen' },
         inform_profile_id: { type: 'string', description: 'Zusätzlich zu informierende Person (muss Projektmitglied sein)' },
         schliessen: { type: 'boolean', description: 'Schlussnotiz: die Aufgabe gleich schliessen und archivieren. Offene Unter-Aufgaben müssen vorher geschlossen sein; bei wiederkehrenden Aufgaben entsteht automatisch die nächste.' },
+        ohne_mail: OHNE_MAIL_SCHEMA,
       },
       required: ['task_id', 'text'],
       additionalProperties: false,
@@ -876,7 +1012,7 @@ export const TOOLS: ToolDef[] = [
           text: args.text,
           inform_profile_id: args.inform_profile_id,
           schliessen: args.schliessen,
-        }))
+        }, mailOptionen(identitaet, args)))
       // Die Notiz ist gespeichert, auch wenn das Schliessen scheitert
       // (z. B. offene Unter-Aufgaben) — sie ist unveränderlich. Der
       // Grund geht als Hinweis mit, damit der Aufruf nicht als
