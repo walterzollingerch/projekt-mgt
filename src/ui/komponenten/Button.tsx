@@ -13,11 +13,11 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     const base = 'inline-flex items-center justify-center gap-2 font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed'
 
     const variants = {
-      primary: 'bg-[#1a5276] text-white hover:bg-[#154360] focus:ring-[#1a5276]',
-      secondary: 'bg-[#1e8449] text-white hover:bg-[#186a3b] focus:ring-[#1e8449]',
+      primary: 'bg-[var(--pm-akzent,#1a5276)] text-white hover:bg-[var(--pm-akzent-dunkel,#154360)] focus:ring-[var(--pm-akzent,#1a5276)]',
+      secondary: 'bg-[var(--pm-zweit,#1e8449)] text-white hover:bg-[var(--pm-zweit-dunkel,#186a3b)] focus:ring-[var(--pm-zweit,#1e8449)]',
       danger: 'bg-red-600 text-white hover:bg-red-700 focus:ring-red-500',
-      ghost: 'text-[#1a5276] hover:bg-[#eaf2f8] focus:ring-[#1a5276]',
-      outline: 'border border-[#1a5276] text-[#1a5276] hover:bg-[#eaf2f8] focus:ring-[#1a5276]',
+      ghost: 'text-[var(--pm-akzent,#1a5276)] hover:bg-[var(--pm-akzent-hell,#eaf2f8)] focus:ring-[var(--pm-akzent,#1a5276)]',
+      outline: 'border border-[var(--pm-akzent,#1a5276)] text-[var(--pm-akzent,#1a5276)] hover:bg-[var(--pm-akzent-hell,#eaf2f8)] focus:ring-[var(--pm-akzent,#1a5276)]',
     }
 
     const sizes = {

@@ -14,7 +14,7 @@ export default function TextMitLinks({ text, className }: { text: string; classN
           href={segment.wert}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[#1a5276] underline break-all hover:text-[#154360]"
+          className="text-[var(--pm-akzent,#1a5276)] underline break-all hover:text-[var(--pm-akzent-dunkel,#154360)]"
           onClick={e => e.stopPropagation()}
         >
           {segment.wert}

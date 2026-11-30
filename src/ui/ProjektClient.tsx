@@ -162,6 +162,8 @@ interface ProjektClientProps {
    *  ihr. Bewusst getrennt von `texte`: das Wörterbuch übersetzt
    *  Beschriftungen, die Sprache steuert erzeugte Inhalte. */
   sprache?: string
+  /** Die App setzt den Rahmen selbst: keine eigene Breite und kein Innenabstand. */
+  eingebettet?: boolean
 }
 
 const emptyTaskForm = { titel: '', beschreibung: '', assignee_id: '', due_date: '', wiederholung: '', folder_id: '', tag_ids: [] as string[], vertraulich: false }
@@ -272,7 +274,7 @@ function gespeicherteAnsicht(): Ansicht {
   }
 }
 
-export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte }: ProjektClientProps) {
+export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, eingebettet = false }: ProjektClientProps) {
   const txt = machT(texte)
   const supabase = createClient()
   const router = useRouter()
@@ -1396,7 +1398,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         type="checkbox"
         checked={an}
         onChange={e => setzen(e.target.checked)}
-        className="mt-0.5 w-4 h-4 shrink-0 accent-[#1a5276]"
+        className="mt-0.5 w-4 h-4 shrink-0 accent-[var(--pm-akzent,#1a5276)]"
       />
       <span>
         <span className="inline-flex items-center gap-1 font-medium"><Lock size={13} />{txt('Vertraulich')}</span>
@@ -1459,7 +1461,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         }
       }}
       title={ziehbar ? txt('Öffnen — oder in einen anderen Ordner ziehen') : undefined}
-      className={`w-full text-left bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[#1a5276] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1a5276] cursor-pointer transition-colors flex items-start sm:items-center justify-between gap-3 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${istKind ? 'ml-3 w-[calc(100%-0.75rem)] sm:ml-6 sm:w-[calc(100%-1.5rem)] border-l-4 border-l-[#d4e6f1]' : ''}`}
+      className={`w-full text-left bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[var(--pm-akzent,#1a5276)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] cursor-pointer transition-colors flex items-start sm:items-center justify-between gap-3 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${istKind ? 'ml-3 w-[calc(100%-0.75rem)] sm:ml-6 sm:w-[calc(100%-1.5rem)] border-l-4 border-l-[var(--pm-akzent-mittel,#d4e6f1)]' : ''}`}
     >
       <div className="min-w-0 flex-1">
         {/* Auf dem Handy zwei Zeilen: bei den üblichen langen Titeln
@@ -1514,7 +1516,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             role="button"
             title={txt('Notizen öffnen')}
             onClick={e => { e.stopPropagation(); openDetail(task, true) }}
-            className="inline-flex items-center gap-1 text-xs text-[#1a5276] bg-[#eaf2f8] hover:bg-[#d4e6f1] rounded-full px-2.5 py-1.5 transition-colors"
+            className="inline-flex items-center gap-1 text-xs text-[var(--pm-akzent,#1a5276)] bg-[var(--pm-akzent-hell,#eaf2f8)] hover:bg-[var(--pm-akzent-mittel,#d4e6f1)] rounded-full px-2.5 py-1.5 transition-colors"
           >
             <MessageSquare size={13} />
             {noteCount(task)}
@@ -1579,7 +1581,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           }
         }}
         title={!ziehbar ? undefined : ordnerBoard ? txt('Öffnen — oder in eine andere Spalte ziehen') : txt('Öffnen — oder in die Spalte einer anderen Person ziehen')}
-        className={`text-left bg-white rounded-lg border border-gray-200 shadow-sm p-3 hover:border-[#1a5276] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1a5276] cursor-pointer transition-colors flex flex-col gap-1.5 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${unterMutter ? 'ml-3 w-[calc(100%-0.75rem)] border-l-4 border-l-[#d4e6f1]' : 'w-full'}`}
+        className={`text-left bg-white rounded-lg border border-gray-200 shadow-sm p-3 hover:border-[var(--pm-akzent,#1a5276)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] cursor-pointer transition-colors flex flex-col gap-1.5 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${unterMutter ? 'ml-3 w-[calc(100%-0.75rem)] border-l-4 border-l-[var(--pm-akzent-mittel,#d4e6f1)]' : 'w-full'}`}
       >
         {mutter && !unterMutter && (
           <div className="flex items-center gap-1 text-[11px] text-gray-400 min-w-0">
@@ -1616,7 +1618,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               role="button"
               title={txt('Notizen öffnen')}
               onClick={e => { e.stopPropagation(); openDetail(task, true) }}
-              className="inline-flex items-center gap-1 text-[#1a5276] hover:underline"
+              className="inline-flex items-center gap-1 text-[var(--pm-akzent,#1a5276)] hover:underline"
             >
               <MessageSquare size={12} />
               {noteCount(task)}
@@ -1658,8 +1660,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8">
-      <Link href={zurueckHref} className="inline-flex items-center gap-1 py-1 text-sm text-[#1a5276] hover:underline mb-4">
+    <div className={eingebettet ? undefined : "max-w-5xl mx-auto px-4 py-6 sm:py-8"}>
+      <Link href={zurueckHref} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--pm-akzent,#1a5276)] hover:underline mb-4">
         <ArrowLeft size={15} /> {zurueckQuery ? txt('Zurück zur Übersicht') : 'Alle Projekte'}
       </Link>
 
@@ -1673,7 +1675,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-[#1a5276] break-words">
+            <h1 className="pm-titel text-xl sm:text-2xl font-bold text-[var(--pm-akzent,#1a5276)] break-words">
               {istEigenesProjekt ? txt('Eigene Tasks') : project.name}
             </h1>
             {project.status === 'archiviert' && <Badge variant="default">{txt('Archiviert')}</Badge>}
@@ -1742,13 +1744,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       <div className="flex items-center gap-1 border-b border-gray-200 mb-4">
         <button
           onClick={() => setTab('offen')}
-          className={`px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'offen' ? 'border-[#1a5276] text-[#1a5276]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'offen' ? 'border-[var(--pm-akzent,#1a5276)] text-[var(--pm-akzent,#1a5276)]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
           Offen ({offeneAnzahl})
         </button>
         <button
           onClick={() => setTab('archiv')}
-          className={`px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'archiv' ? 'border-[#1a5276] text-[#1a5276]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'archiv' ? 'border-[var(--pm-akzent,#1a5276)] text-[var(--pm-akzent,#1a5276)]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
           Archiv ({tasks.filter(t => t.status === 'geschlossen').length})
         </button>
@@ -1765,7 +1767,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 <select
                   value={boardSortierung}
                   onChange={e => sortierungWaehlen(e.target.value === 'tags' ? 'tags' : 'datum')}
-                  className="py-1.5 pl-1.5 pr-6 border border-gray-200 rounded-md text-xs bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                  className="py-1.5 pl-1.5 pr-6 border border-gray-200 rounded-md text-xs bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                 >
                   <option value="datum">{txt('Nach Datum')}</option>
                   <option value="tags">{txt('Nach Tags')}</option>
@@ -1783,7 +1785,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 title={label}
                 aria-pressed={sicht === wert}
                 onClick={() => ansichtWaehlen(wert)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${sicht === wert ? 'bg-[#eaf2f8] text-[#1a5276]' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${sicht === wert ? 'bg-[var(--pm-akzent-hell,#eaf2f8)] text-[var(--pm-akzent,#1a5276)]' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'}`}
               >
                 <Icon size={15} />
                 <span className="hidden sm:inline">{label}</span>
@@ -1872,7 +1874,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     setZielGruppe(null)
                     if (id) uebergebeAn(id, spalte.id, spalte.name)
                   } : undefined}
-                  className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${istZiel && zielGruppe === zielKey ? 'border-[#1a5276] ring-2 ring-[#1a5276]/40' : istZiel ? 'border-dashed border-[#1a5276]/60' : 'border-gray-200'}`}
+                  className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${istZiel && zielGruppe === zielKey ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
                 >
                   <div className="flex items-center gap-2 px-3 py-2.5 border-b border-gray-200 bg-white rounded-t-lg">
                     <span className={`text-sm font-semibold truncate ${spalte.id ? 'text-gray-800' : 'text-gray-500'}`}>
@@ -1890,7 +1892,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                           setError('')
                           setTaskModalOpen(true)
                         }}
-                        className="ml-auto shrink-0 p-1.5 text-gray-400 hover:text-[#1a5276] hover:bg-gray-100 rounded-md transition-colors"
+                        className="ml-auto shrink-0 p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
                       >
                         <Plus size={16} />
                       </button>
@@ -1938,10 +1940,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     setZielGruppe(null)
                     if (id) verschiebeInOrdner(id, folder?.id ?? null)
                   } : undefined}
-                  className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${farbe ? `border-t-4 ${farbe.kopf}` : ''} ${istZiel && zielGruppe === key ? 'border-[#1a5276] ring-2 ring-[#1a5276]/40' : istZiel ? 'border-dashed border-[#1a5276]/60' : 'border-gray-200'}`}
+                  className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${farbe ? `border-t-4 ${farbe.kopf}` : ''} ${istZiel && zielGruppe === key ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
                 >
                   <div className="flex items-center gap-2 px-3 py-2.5 border-b border-gray-200 bg-white rounded-t-lg">
-                    <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[#1a5276]') : 'text-gray-400'}`} />
+                    <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[var(--pm-akzent,#1a5276)]') : 'text-gray-400'}`} />
                     <span className={`text-sm font-semibold truncate ${folder ? 'text-gray-800' : 'text-gray-500'}`}>
                       {folder ? folder.name : txt('Ohne Ordner')}
                     </span>
@@ -1958,7 +1960,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                             setError('')
                             setTaskModalOpen(true)
                           }}
-                          className="p-1.5 text-gray-400 hover:text-[#1a5276] hover:bg-gray-100 rounded-md transition-colors"
+                          className="p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
                         >
                           <Plus size={16} />
                         </button>
@@ -1966,7 +1968,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                           <button
                             title={txt('Spalte bearbeiten (Name, Farbe)')}
                             onClick={() => oeffneOrdnerVerwaltung(folder)}
-                            className="p-1.5 text-gray-400 hover:text-[#1a5276] hover:bg-gray-100 rounded-md transition-colors"
+                            className="p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
                           >
                             <Pencil size={14} />
                           </button>
@@ -1987,7 +1989,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <button
                 type="button"
                 onClick={() => oeffneOrdnerVerwaltung()}
-                className="w-[60vw] sm:w-56 shrink-0 rounded-lg border border-dashed border-gray-300 text-sm text-gray-500 hover:text-[#1a5276] hover:border-[#1a5276] px-3 py-3 inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="w-[60vw] sm:w-56 shrink-0 rounded-lg border border-dashed border-gray-300 text-sm text-gray-500 hover:text-[var(--pm-akzent,#1a5276)] hover:border-[var(--pm-akzent,#1a5276)] px-3 py-3 inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Plus size={15} /> {txt('Spalte hinzufügen')}
               </button>
@@ -2036,7 +2038,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   setZielGruppe(null)
                   if (id) verschiebeInOrdner(id, folder?.id ?? null)
                 } : undefined}
-                className={`rounded-lg border bg-gray-50/70 overflow-hidden transition-shadow ${farbe ? `border-l-4 ${farbe.rand}` : ''} ${istZiel && zielGruppe === key ? 'border-[#1a5276] ring-2 ring-[#1a5276]/40' : istZiel ? 'border-dashed border-[#1a5276]/60' : 'border-gray-200'}`}
+                className={`rounded-lg border bg-gray-50/70 overflow-hidden transition-shadow ${farbe ? `border-l-4 ${farbe.rand}` : ''} ${istZiel && zielGruppe === key ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
               >
                 <div className="flex items-center border-b border-gray-200 bg-white">
                   <button
@@ -2047,7 +2049,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     {offen
                       ? <ChevronDown size={16} className="text-gray-400 shrink-0" />
                       : <ChevronRight size={16} className="text-gray-400 shrink-0" />}
-                    <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[#1a5276]') : 'text-gray-400'}`} />
+                    <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[var(--pm-akzent,#1a5276)]') : 'text-gray-400'}`} />
                     <span className={`text-sm font-semibold truncate ${folder ? 'text-gray-800' : 'text-gray-500'}`}>
                       {folder ? folder.name : 'Ohne Ordner'}
                     </span>
@@ -2065,7 +2067,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                           setError('')
                           setTaskModalOpen(true)
                         }}
-                        className="p-2.5 text-gray-400 hover:text-[#1a5276] hover:bg-gray-100 rounded-md transition-colors"
+                        className="p-2.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
                       >
                         <Plus size={16} />
                       </button>
@@ -2073,7 +2075,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         <button
                           title={txt('Ordner bearbeiten (Name, Farbe)')}
                           onClick={() => oeffneOrdnerVerwaltung(folder)}
-                          className="p-2.5 text-gray-400 hover:text-[#1a5276] hover:bg-gray-100 rounded-md transition-colors"
+                          className="p-2.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
                         >
                           <Pencil size={15} />
                         </button>
@@ -2102,7 +2104,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder={txt('Archiv durchsuchen (Titel, Beschreibung, Zuständiger) …')}
-              className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
           </div>
           {archivierteTasks.length === 0 && (
@@ -2130,7 +2132,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         <div className="flex flex-col gap-4">
           {error && <p className="text-sm text-red-600">{error}</p>}
           {subtaskParent && (
-            <p className="text-sm text-gray-600 bg-[#eaf2f8] rounded-md px-3 py-2">
+            <p className="text-sm text-gray-600 bg-[var(--pm-akzent-hell,#eaf2f8)] rounded-md px-3 py-2">
               Wird als Unter-Task von <strong>«{subtaskParent.titel}»</strong> angelegt.
               Der Mutter-Task kann erst geschlossen werden, wenn alle Unter-Tasks geschlossen sind.
             </p>
@@ -2147,7 +2149,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               value={taskForm.beschreibung}
               onChange={e => setTaskForm(f => ({ ...f, beschreibung: e.target.value }))}
               rows={3}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2161,7 +2163,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 <select
                   value={taskForm.assignee_id}
                   onChange={e => setTaskForm(f => ({ ...f, assignee_id: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                 >
                   <option value="">{txt('Nicht zugewiesen')}</option>
                   {memberOptions.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
@@ -2183,7 +2185,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <select
                 value={taskForm.wiederholung}
                 onChange={e => setTaskForm(f => ({ ...f, wiederholung: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
               >
                 <option value="">{txt('Keine')}</option>
                 <option value="woechentlich">{txt('Jede Woche am gleichen Tag')}</option>
@@ -2199,7 +2201,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <select
                 value={taskForm.folder_id}
                 onChange={e => setTaskForm(f => ({ ...f, folder_id: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
               >
                 <option value="">{txt('Ohne Ordner')}</option>
                 {folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
@@ -2300,7 +2302,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <button
                 type="button"
                 onClick={() => openDetail(detailMutter)}
-                className="self-start inline-flex items-center gap-1 text-xs text-[#1a5276] bg-[#eaf2f8] rounded-full px-2.5 py-1 hover:bg-[#d4e6f1] transition-colors"
+                className="self-start inline-flex items-center gap-1 text-xs text-[var(--pm-akzent,#1a5276)] bg-[var(--pm-akzent-hell,#eaf2f8)] rounded-full px-2.5 py-1 hover:bg-[var(--pm-akzent-mittel,#d4e6f1)] transition-colors"
               >
                 Unter-Task von «{detailMutter.titel}»
               </button>
@@ -2324,7 +2326,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     value={detailForm.beschreibung}
                     onChange={e => setDetailForm(f => ({ ...f, beschreibung: e.target.value }))}
                     rows={3}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2338,7 +2340,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       <select
                         value={detailForm.assignee_id}
                         onChange={e => setDetailForm(f => ({ ...f, assignee_id: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                       >
                         <option value="">{txt('Nicht zugewiesen')}</option>
                         {memberOptions.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
@@ -2360,7 +2362,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     <select
                       value={detailForm.wiederholung}
                       onChange={e => setDetailForm(f => ({ ...f, wiederholung: e.target.value }))}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                     >
                       <option value="">{txt('Keine')}</option>
                       <option value="woechentlich">{txt('Jede Woche am gleichen Tag')}</option>
@@ -2377,7 +2379,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       value={detailForm.project_id !== detailTask.project_id ? '' : detailForm.folder_id}
                       onChange={e => setDetailForm(f => ({ ...f, folder_id: e.target.value }))}
                       disabled={detailForm.project_id !== detailTask.project_id}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276] disabled:bg-gray-50 disabled:text-gray-400"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)] disabled:bg-gray-50 disabled:text-gray-400"
                     >
                       <option value="">{txt('Ohne Ordner')}</option>
                       {folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
@@ -2434,7 +2436,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     <select
                       value={detailForm.project_id}
                       onChange={e => setDetailForm(f => ({ ...f, project_id: e.target.value }))}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                     >
                       {detailMoveZiele.map(p => (
                         <option key={p.id} value={p.id}>
@@ -2558,14 +2560,14 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       </span>
                     )}
                     {watchers.filter(w => w.profile_id !== detailTask.assignee_id && w.profile_id !== detailTask.created_by).map(w => (
-                      <span key={w.profile_id} className="inline-flex items-center gap-1 bg-[#eaf2f8] text-[#1a5276] rounded-full pl-2 pr-1 py-0.5">
+                      <span key={w.profile_id} className="inline-flex items-center gap-1 bg-[var(--pm-akzent-hell,#eaf2f8)] text-[var(--pm-akzent,#1a5276)] rounded-full pl-2 pr-1 py-0.5">
                         {w.profile?.full_name ?? txt('Unbekannt')}
                         {darfTasksBearbeiten && darfAbschirmen && (
                           <button
                             type="button"
                             title={txt('Nicht mehr informieren')}
                             onClick={() => handleRemoveWatcher(w.profile_id)}
-                            className="hover:bg-[#d4e6f1] rounded-full p-0.5"
+                            className="hover:bg-[var(--pm-akzent-mittel,#d4e6f1)] rounded-full p-0.5"
                           >
                             <X size={11} />
                           </button>
@@ -2590,7 +2592,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       <button
                         type="button"
                         onClick={() => handleOpenAttachment(note)}
-                        className="inline-flex items-center gap-1 mt-1.5 text-xs text-[#1a5276] hover:underline"
+                        className="inline-flex items-center gap-1 mt-1.5 text-xs text-[var(--pm-akzent,#1a5276)] hover:underline"
                       >
                         <Paperclip size={12} />
                         {note.file_name ?? txt('Anhang')}
@@ -2606,7 +2608,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     onChange={e => setNoteText(e.target.value)}
                     rows={2}
                     placeholder={txt('Notiz hinzufügen …')}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                   />
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="inline-flex items-center gap-1.5 text-xs text-gray-600 border border-gray-300 rounded-md px-2.5 py-2.5 sm:py-1.5 cursor-pointer hover:bg-gray-50">
@@ -2643,7 +2645,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       <select
                         value={informId}
                         onChange={e => setInformId(e.target.value)}
-                        className="min-w-0 flex-1 sm:flex-none text-base sm:text-xs border border-gray-300 rounded-md px-2 py-2 sm:py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                        className="min-w-0 flex-1 sm:flex-none text-base sm:text-xs border border-gray-300 rounded-md px-2 py-2 sm:py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                         title={txt('Diese Person wird über die Notiz informiert und bleibt für künftige Notizen dieses Tasks gespeichert')}
                       >
                         <option value="">{txt('Person informieren …')}</option>
@@ -2727,7 +2729,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       onKeyDown={e => { if (e.key === 'Enter') handleRenameFolder(f.id) }}
                       autoFocus
                       maxLength={100}
-                      className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                      className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                     />
                     {renderOrdnerFarbwahl(editFolderFarbe, setEditFolderFarbe)}
                     <div className="flex items-center gap-2">
@@ -2747,7 +2749,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <Folder size={15} className={`shrink-0 ${ordnerFarbKlassen(f.farbe)?.symbol ?? 'text-[#1a5276]'}`} />
+                    <Folder size={15} className={`shrink-0 ${ordnerFarbKlassen(f.farbe)?.symbol ?? 'text-[var(--pm-akzent,#1a5276)]'}`} />
                     <div className="min-w-0 flex-1">
                       <div className="text-sm text-gray-800 truncate">{f.name}</div>
                       <div className="text-xs text-gray-400">
@@ -2774,7 +2776,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       <button
                         title={txt('Name und Farbe ändern')}
                         onClick={() => { setFolderError(''); setEditFolderId(f.id); setEditFolderName(f.name); setEditFolderFarbe(alsFarbe(f.farbe)) }}
-                        className="p-2.5 text-gray-400 hover:text-[#1a5276] transition-colors"
+                        className="p-2.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] transition-colors"
                       >
                         <Pencil size={15} />
                       </button>
@@ -2802,7 +2804,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             onKeyDown={e => { if (e.key === 'Enter') handleCreateFolder() }}
             placeholder={txt('z. B. Konzept, Umsetzung, Abnahme')}
             maxLength={100}
-            className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+            className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
           />
           <Button
             onClick={handleCreateFolder}
@@ -2845,7 +2847,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       onKeyDown={e => { if (e.key === 'Enter') handleSaveTag(t.id) }}
                       autoFocus
                       maxLength={60}
-                      className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                      className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                     />
                     <div className="flex items-center gap-2">
                       <Button
@@ -2908,7 +2910,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         setEditTagName(t.name)
                         setEditTagFarbe((TAG_FARBEN as readonly string[]).includes(t.farbe) ? (t.farbe as TagFarbe) : 'grau')
                       }}
-                      className="p-2.5 text-gray-400 hover:text-[#1a5276] transition-colors"
+                      className="p-2.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] transition-colors"
                     >
                       <Pencil size={15} />
                     </button>
@@ -2936,7 +2938,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               onKeyDown={e => { if (e.key === 'Enter') handleCreateTag() }}
               placeholder={txt('z. B. Dringend, Marketing, Budget')}
               maxLength={60}
-              className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="min-w-0 flex-1 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
             <Button
               onClick={handleCreateTag}
@@ -3203,7 +3205,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               value={projectForm.beschreibung}
               onChange={e => setProjectForm(f => ({ ...f, beschreibung: e.target.value }))}
               rows={3}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
           </div>
         </div>

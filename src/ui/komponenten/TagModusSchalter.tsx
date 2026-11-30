@@ -33,7 +33,7 @@ export default function TagModusSchalter({ modus, onChange, txt }: TagModusSchal
           aria-pressed={modus === o.wert}
           title={o.titel}
           className={`px-2 py-0.5 text-xs font-medium transition-colors ${
-            modus === o.wert ? 'bg-[#1a5276] text-white' : 'text-gray-600 hover:bg-gray-100'
+            modus === o.wert ? 'bg-[var(--pm-akzent,#1a5276)] text-white' : 'text-gray-600 hover:bg-gray-100'
           }`}
         >
           {o.label}

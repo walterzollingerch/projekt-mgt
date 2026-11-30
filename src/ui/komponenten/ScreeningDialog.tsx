@@ -321,7 +321,7 @@ export default function ScreeningDialog({
                 setFehler('')
                 setDatei(e.target.files?.[0] ?? null)
               }}
-              className="mt-1 block w-full text-sm text-gray-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-[#eaf2f8] file:text-[#1a5276] hover:file:bg-[#d4e6f1]"
+              className="mt-1 block w-full text-sm text-gray-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-[var(--pm-akzent-hell,#eaf2f8)] file:text-[var(--pm-akzent,#1a5276)] hover:file:bg-[var(--pm-akzent-mittel,#d4e6f1)]"
             />
           </div>
 
@@ -341,7 +341,7 @@ export default function ScreeningDialog({
               }}
               rows={8}
               placeholder={txt('Mail-Inhalt oder Protokolltext hier einfügen …')}
-              className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276] focus:border-transparent"
+              className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)] focus:border-transparent"
             />
           </div>
 
@@ -357,7 +357,7 @@ export default function ScreeningDialog({
       {schritt === 'vorschau' && plan && (
         <div className="space-y-4">
           {plan.zusammenfassung && (
-            <div className="p-3 bg-[#eaf2f8] rounded-md text-sm text-gray-700">{plan.zusammenfassung}</div>
+            <div className="p-3 bg-[var(--pm-akzent-hell,#eaf2f8)] rounded-md text-sm text-gray-700">{plan.zusammenfassung}</div>
           )}
 
           {plan.warnungen.length > 0 && (
@@ -579,7 +579,7 @@ function AktionZeile({
 }: AktionZeileProps) {
   const a = zeile.aktion
   const selectKlasse =
-    'w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]'
+    'w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]'
 
   return (
     <div className={`border rounded-md ${zeile.gewaehlt ? 'border-gray-200 bg-white' : 'border-gray-100 bg-gray-50 opacity-60'}`}>
@@ -614,7 +614,7 @@ function AktionZeile({
             <button
               type="button"
               onClick={() => setzeZeile(index, { bearbeiten: !zeile.bearbeiten })}
-              className="text-xs text-[#1a5276] hover:underline inline-flex items-center gap-1"
+              className="text-xs text-[var(--pm-akzent,#1a5276)] hover:underline inline-flex items-center gap-1"
             >
               <Pencil size={12} /> {txt('Bearbeiten')}
             </button>
@@ -659,7 +659,7 @@ function AktionZeile({
                 value={a.text}
                 onChange={e => setzeAktion(index, { text: e.target.value } as Partial<ScreeningAktion>)}
                 rows={4}
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
               />
             </label>
           )}
@@ -675,7 +675,7 @@ function AktionZeile({
                   setzeAktion(index, { text: e.target.value.trim() ? e.target.value : null } as Partial<ScreeningAktion>)
                 }
                 rows={3}
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
               />
             </label>
           )}
@@ -721,7 +721,7 @@ function AktionZeile({
                     } as Partial<ScreeningAktion>)
                   }
                   rows={3}
-                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                 />
               </label>
             </>

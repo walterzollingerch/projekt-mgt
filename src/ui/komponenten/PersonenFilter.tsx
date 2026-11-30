@@ -56,7 +56,7 @@ export default function PersonenFilter({ personen, firmen, wert, onChange, txt }
           onChange={e => onChange({ ...wert, suche: e.target.value })}
           placeholder={txt('Name oder E-Mail suchen …')}
           aria-label={txt('Name oder E-Mail suchen …')}
-          className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+          className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
         />
       </div>
       {waehlbar.length > 1 && (
@@ -64,7 +64,7 @@ export default function PersonenFilter({ personen, firmen, wert, onChange, txt }
           value={wert.firmaId}
           onChange={e => onChange({ ...wert, firmaId: e.target.value })}
           aria-label={txt('Firma')}
-          className="sm:w-56 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+          className="sm:w-56 px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
         >
           <option value="">{txt('Alle Firmen')}</option>
           {waehlbar.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}

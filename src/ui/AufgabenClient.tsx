@@ -103,6 +103,9 @@ interface AufgabenClientProps {
   /** Schalter «Tägliche Mail» weglassen — für Apps, die den
    *  Mailversand des Moduls abgeschaltet haben (host.mails = false). */
   ohneTagesmail?: boolean
+  /** Die App setzt Seitentitel und Rahmen selbst: kein Titel «Projekt-Mgt»,
+   *  keine eigene Breite und kein Innenabstand. */
+  eingebettet?: boolean
 }
 
 const emptyProjektForm = { name: '', company_id: '', beschreibung: '', member_ids: [] as string[] }
@@ -144,7 +147,7 @@ function sucheEscapen(q: string): string {
   return q.replace(/[,()"\\%_]/g, ' ').trim()
 }
 
-export default function AufgabenClient({ initialProjects, initialOffeneTasks, folders, tags, companies, profiles, isManager, userId, basisPfad = '/aufgaben', texte, ohneTagesmail = false }: AufgabenClientProps) {
+export default function AufgabenClient({ initialProjects, initialOffeneTasks, folders, tags, companies, profiles, isManager, userId, basisPfad = '/aufgaben', texte, ohneTagesmail = false, eingebettet = false }: AufgabenClientProps) {
   const txt = machT(texte)
   const [mitgliedFilter, setMitgliedFilter] = useState(leererPersonenFilter)
   const labels = faelligLabels(txt)
@@ -628,7 +631,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
       <Link
         key={task.id}
         href={`${basisPfad}/${task.project_id}?task=${task.id}${ansichtQuery ? `&zurueck=${encodeURIComponent(ansichtQuery)}` : ''}`}
-        className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[#1a5276] transition-colors flex items-start sm:items-center justify-between gap-3"
+        className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[var(--pm-akzent,#1a5276)] transition-colors flex items-start sm:items-center justify-between gap-3"
       >
         <div className="min-w-0 flex-1">
           {/* Zwei Zeilen auf dem Handy — siehe renderTaskRow im ProjektClient. */}
@@ -641,7 +644,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             </div>
           )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500">
-            <span className="inline-flex items-center gap-1 text-[#1a5276]">
+            <span className="inline-flex items-center gap-1 text-[var(--pm-akzent,#1a5276)]">
               <FolderOpen size={12} />
               {task.project?.name ?? txt('Unbekanntes Projekt')}
             </span>
@@ -687,10 +690,10 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8">
+    <div className={eingebettet ? undefined : "max-w-5xl mx-auto px-4 py-6 sm:py-8"}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-[#1a5276]">Projekt-Mgt</h1>
+          {!eingebettet && <h1 className="pm-titel text-2xl font-bold text-[var(--pm-akzent,#1a5276)]">Projekt-Mgt</h1>}
           {tagesmail !== null && (
             <label
               className="mt-1 inline-flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer"
@@ -701,7 +704,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                 checked={tagesmail}
                 disabled={tagesmailSpeichert}
                 onChange={e => void tagesmailUmschalten(e.target.checked)}
-                className="w-4 h-4 accent-[#1a5276]"
+                className="w-4 h-4 accent-[var(--pm-akzent,#1a5276)]"
               />
               <Mail size={13} className="text-gray-400" />
               {txt('Tägliche Mail mit meinen offenen Aufgaben')}
@@ -745,7 +748,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
           <button
             key={key}
             onClick={() => setTab(key)}
-            className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === key ? 'border-[#1a5276] text-[#1a5276]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+            className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === key ? 'border-[var(--pm-akzent,#1a5276)] text-[var(--pm-akzent,#1a5276)]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
           >
             {label}
           </button>
@@ -757,14 +760,14 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
         <>
           {eigenesProjekt && (
             <div className="mb-8">
-              <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">{txt('Für mich')}</h2>
+              <h2 className="pm-abschnitt text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">{txt('Für mich')}</h2>
               <Link
                 href={`${basisPfad}/${eigenesProjekt.id}`}
-                className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[#1a5276] transition-colors flex items-center justify-between gap-3"
+                className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[var(--pm-akzent,#1a5276)] transition-colors flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <UserCircle size={16} className="text-[#1a5276] shrink-0" />
+                    <UserCircle size={16} className="text-[var(--pm-akzent,#1a5276)] shrink-0" />
                     <span className="font-semibold text-gray-800 truncate">{txt('Eigene Tasks')}</span>
                   </div>
                   <p className="text-sm text-gray-500 mt-0.5">
@@ -797,7 +800,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
           )}
           {grouped.map(group => (
             <div key={group.companyName} className="mb-8">
-              <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">{group.companyName}</h2>
+              <h2 className="pm-abschnitt text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">{group.companyName}</h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 {group.projects.map(project => {
                   const offen = project.tasks.filter(t => t.status === 'offen').length
@@ -805,7 +808,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                     <Link
                       key={project.id}
                       href={`${basisPfad}/${project.id}`}
-                      className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[#1a5276] transition-colors flex items-center justify-between gap-3"
+                      className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[var(--pm-akzent,#1a5276)] transition-colors flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -860,7 +863,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               <button
                 key={key}
                 onClick={() => setFaelligFilter(key)}
-                className={`text-xs rounded-full px-3 py-2 sm:py-1.5 border transition-colors ${faelligFilter === key ? 'bg-[#1a5276] text-white border-[#1a5276]' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}
+                className={`text-xs rounded-full px-3 py-2 sm:py-1.5 border transition-colors ${faelligFilter === key ? 'bg-[var(--pm-akzent,#1a5276)] text-white border-[var(--pm-akzent,#1a5276)]' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}
               >
                 {labels[key]}
               </button>
@@ -870,7 +873,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                 type="checkbox"
                 checked={nurMeine}
                 onChange={e => setNurMeine(e.target.checked)}
-                className="w-4 h-4 accent-[#1a5276]"
+                className="w-4 h-4 accent-[var(--pm-akzent,#1a5276)]"
               />
               {txt('Nur meine Aufgaben')}
             </label>
@@ -918,7 +921,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               onChange={e => setSuche(e.target.value)}
               autoFocus
               placeholder={txt('Über alle Projekte suchen (Titel, Beschreibung, Notizen) …')}
-              className="w-full pl-9 pr-3 py-2.5 sm:py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full pl-9 pr-3 py-2.5 sm:py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
           </div>
           <p className="text-xs text-gray-500 mb-3">
@@ -960,7 +963,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             <select
               value={taskForm.project_id}
               onChange={e => setTaskForm(f => ({ ...f, project_id: e.target.value, assignee_id: '', folder_id: '', tag_ids: [] }))}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             >
               <option value="">{txt('Bitte wählen …')}</option>
               {meineProjekte.map(p => (
@@ -985,7 +988,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               value={taskForm.beschreibung}
               onChange={e => setTaskForm(f => ({ ...f, beschreibung: e.target.value }))}
               rows={3}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1005,7 +1008,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                   value={taskForm.assignee_id}
                   onChange={e => setTaskForm(f => ({ ...f, assignee_id: e.target.value }))}
                   disabled={!taskForm.project_id}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276] disabled:bg-gray-50"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)] disabled:bg-gray-50"
                 >
                   <option value="">{txt('Nicht zugewiesen')}</option>
                   {(projects.find(p => p.id === taskForm.project_id)?.members ?? [])
@@ -1030,7 +1033,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             <select
               value={taskForm.wiederholung}
               onChange={e => setTaskForm(f => ({ ...f, wiederholung: e.target.value }))}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             >
               <option value="">{txt('Keine')}</option>
               <option value="woechentlich">{txt('Jede Woche am gleichen Tag')}</option>
@@ -1047,7 +1050,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               <select
                 value={taskForm.folder_id}
                 onChange={e => setTaskForm(f => ({ ...f, folder_id: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
               >
                 <option value="">{txt('Ohne Ordner')}</option>
                 {projektOrdner.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
@@ -1086,7 +1089,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                 type="checkbox"
                 checked={taskForm.vertraulich}
                 onChange={e => setTaskForm(f => ({ ...f, vertraulich: e.target.checked }))}
-                className="mt-0.5 w-4 h-4 shrink-0 accent-[#1a5276]"
+                className="mt-0.5 w-4 h-4 shrink-0 accent-[var(--pm-akzent,#1a5276)]"
               />
               <span>
                 <span className="inline-flex items-center gap-1 font-medium"><Lock size={13} />{txt('Vertraulich')}</span>
@@ -1126,7 +1129,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             <select
               value={projektForm.company_id}
               onChange={e => setProjektForm(f => ({ ...f, company_id: e.target.value }))}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             >
               <option value="">{txt('Bitte wählen …')}</option>
               {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -1138,7 +1141,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               value={projektForm.beschreibung}
               onChange={e => setProjektForm(f => ({ ...f, beschreibung: e.target.value }))}
               rows={3}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#1a5276]"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -1155,7 +1158,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                     type="checkbox"
                     checked={projektForm.member_ids.includes(p.id)}
                     onChange={() => toggleMember(p.id)}
-                    className="w-4 h-4 accent-[#1a5276]"
+                    className="w-4 h-4 accent-[var(--pm-akzent,#1a5276)]"
                   />
                   <span className="text-gray-800">{p.full_name}</span>
                   <span className="text-gray-400 text-xs truncate">{p.email}</span>

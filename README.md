@@ -128,6 +128,25 @@ Seit v1.24 kann eine App den Mailversand des Moduls ganz abschalten: `projektMgt
 
 Gedacht für Apps, die ihre eigene Benachrichtigung führen und die fälligen Aufgaben dort aufnehmen (Zermatt Unplugged: die Mail von Kollab). Ohne die Angabe bleibt alles wie bisher; Portal und Terramay müssen nichts ändern.
 
+## Aussehen an die App anpassen
+
+Seit v1.27 nimmt die Oberfläche ihre Farben aus CSS-Variablen. Fehlt eine Variable, gilt das bisherige Blau des TT Portals; eine App, die nichts setzt, sieht also unverändert aus.
+
+| Variable | Wofür | Standard |
+|---|---|---|
+| `--pm-akzent` | Knöpfe, Links, aktive Reiter, Fokusrahmen, Titel | `#1a5276` |
+| `--pm-akzent-dunkel` | Hover der Knöpfe und Links | `#154360` |
+| `--pm-akzent-hell` | helle Flächen: gewählte Ansicht, Personen-Chips, Hover der Umriss-Knöpfe | `#eaf2f8` |
+| `--pm-akzent-mittel` | Hover der hellen Flächen, Rand der Unter-Aufgaben | `#d4e6f1` |
+| `--pm-zweit`, `--pm-zweit-dunkel` | zweiter Knopf (`variant="secondary"`, z. B. «Reaktivieren») | `#1e8449`, `#186a3b` |
+| `--pm-info`, `--pm-info-hell` | Marke «Offen» (`Badge variant="info"`) | Tailwind `blue-800`, `blue-100` |
+
+Die Variablen gehören auf `:root` (oder `body`), nicht nur um die Seite: Die Dialoge hängen nicht zwingend im selben Element. Auf Knöpfen in `--pm-akzent` steht weisse Schrift, und auf den hellen Flächen steht Text in `--pm-akzent`: die Farbe muss also dunkel genug sein.
+
+Zusätzlich tragen Titel und Abschnittstitel die Klassen `pm-titel` (Projektname, «Projekt-Mgt») und `pm-abschnitt` («Für mich», Firmennamen), damit die App dort ihre eigene Schrift setzen kann.
+
+`<AufgabenClient eingebettet />` und `<ProjektClient eingebettet />` lassen den eigenen Rahmen weg (keine Breite `max-w-5xl`, kein Innenabstand); in der Übersicht fällt dazu der Titel «Projekt-Mgt» weg. Für Apps, die die Seite in ihre eigene Navigation mit eigenem Seitentitel stellen (Zermatt: Backstage).
+
 ## Tägliche Aufgaben-Mail
 
 In der Übersicht steht unter dem Titel das Häkchen **«Tägliche Mail mit meinen offenen Aufgaben»**. Wer es setzt, bekommt an jedem Arbeitstag eine Mail mit allen ihm zugewiesenen offenen Aufgaben, in zwei Abschnitten:
