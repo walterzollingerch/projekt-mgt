@@ -14,7 +14,7 @@ import { formatDate } from '../hilfen'
 import TagModusSchalter from './komponenten/TagModusSchalter'
 import ScreeningDialog from './komponenten/ScreeningDialog'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
-import { TAG_FARBEN, TAG_FARB_LABELS, TAG_CHIP_WAEHLBAR, ordnerFarbKlassen, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
+import { TAG_FARBEN, TAG_CHIP_WAEHLBAR, ordnerFarbKlassen, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
 import { planLesen, type ImportPlan } from '../logik/csvImport'
 import { einsetzen, machT, type Woerterbuch } from './texte'
@@ -276,6 +276,18 @@ function gespeicherteAnsicht(): Ansicht {
 
 export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, eingebettet = false }: ProjektClientProps) {
   const txt = machT(texte)
+  // Farbnamen hier statt TAG_FARB_LABELS (logik/tags.ts): nur
+  // txt() mit festem Text macht sie übersetzbar und für texte-pruefen sichtbar
+  const farbLabels: Record<TagFarbe, string> = {
+    grau: txt('Grau'),
+    blau: txt('Blau'),
+    gruen: txt('Grün'),
+    gelb: txt('Gelb'),
+    orange: txt('Orange'),
+    rot: txt('Rot'),
+    violett: txt('Violett'),
+    tuerkis: txt('Türkis'),
+  }
   const supabase = createClient()
   const router = useRouter()
   const [project, setProject] = useState(initialProject)
@@ -1424,8 +1436,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         {txt('Ohne Farbe')}
       </button>
       {TAG_FARBEN.map(f => (
-        <button key={f} type="button" onClick={() => setze(f)} aria-pressed={wert === f} title={TAG_FARB_LABELS[f]}>
-          <TagChip name={TAG_FARB_LABELS[f]} farbe={f} aktiv={wert === f} size="sm" className={wert === f ? '' : TAG_CHIP_WAEHLBAR} />
+        <button key={f} type="button" onClick={() => setze(f)} aria-pressed={wert === f} title={farbLabels[f]}>
+          <TagChip name={farbLabels[f]} farbe={f} aktiv={wert === f} size="sm" className={wert === f ? '' : TAG_CHIP_WAEHLBAR} />
         </button>
       ))}
     </div>
@@ -2865,9 +2877,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {TAG_FARBEN.map(f => (
-                      <button key={f} type="button" onClick={() => setEditTagFarbe(f)} title={TAG_FARB_LABELS[f]}>
+                      <button key={f} type="button" onClick={() => setEditTagFarbe(f)} title={farbLabels[f]}>
                         <TagChip
-                          name={TAG_FARB_LABELS[f]}
+                          name={farbLabels[f]}
                           farbe={f}
                           aktiv={editTagFarbe === f}
                           className={editTagFarbe === f ? '' : TAG_CHIP_WAEHLBAR}
@@ -2950,9 +2962,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {TAG_FARBEN.map(f => (
-              <button key={f} type="button" onClick={() => setNeuerTagFarbe(f)} title={TAG_FARB_LABELS[f]}>
+              <button key={f} type="button" onClick={() => setNeuerTagFarbe(f)} title={farbLabels[f]}>
                 <TagChip
-                  name={TAG_FARB_LABELS[f]}
+                  name={farbLabels[f]}
                   farbe={f}
                   aktiv={neuerTagFarbe === f}
                   className={neuerTagFarbe === f ? '' : TAG_CHIP_WAEHLBAR}
