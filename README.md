@@ -103,7 +103,11 @@ Der Cast ist Absicht und steht genau an dieser einen Stelle: TypeScript kann die
 
 ## Sprache
 
-**Deutsch ist die führende Sprache und fest eingebaut.** Eine App überschreibt einzelne Beschriftungen über `texte` im Host-Adapter; fehlt ein Eintrag, bleibt der deutsche Text stehen. Eine unvollständige Übersetzung ist damit sichtbar, aber nie kaputt — und eine App kann in Betrieb gehen, bevor alles übersetzt ist.
+**Deutsch ist die führende Sprache und fest eingebaut.** Eine App überschreibt einzelne Beschriftungen über die Prop `texte` von `AufgabenClient` und `ProjektClient` (ein Wörterbuch deutscher Text → Übersetzung, Platzhalter `{0}`, `{1}` …); fehlt ein Eintrag, bleibt der deutsche Text stehen. Eine unvollständige Übersetzung ist damit sichtbar, aber nie kaputt — und eine App kann in Betrieb gehen, bevor alles übersetzt ist.
+
+Die Oberfläche liest das Wörterbuch nur aus der Prop, nicht aus `texte` im Host-Adapter: Client-Komponenten kennen die serverseitige Konfiguration nicht. Welche Texte einer App fehlen oder überzählig sind, zeigt `npm run texte-pruefen -- <pfad-zum-woerterbuch.ts>`.
+
+Nicht übersetzt werden Inhalte (Titel, Notizen, Projekt-, Ordner- und Tag-Namen), die Fehlermeldungen der Routen und die Mails. Datumsangaben stehen als `dd.MM.yyyy`.
 
 ## Eigene Tasks
 

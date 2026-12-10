@@ -1146,7 +1146,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-sm font-medium text-gray-700">{txt('Mitglieder')}</label>
-            <p className="text-xs text-gray-500 mb-1">Nur Mitglieder können Tasks zugewiesen bekommen. Zur Auswahl stehen Personen mit dem Recht «Projekt-Mgt verwenden» sowie Admins. Du wirst automatisch Mitglied.</p>
+            <p className="text-xs text-gray-500 mb-1">{txt('Nur Mitglieder können Tasks zugewiesen bekommen. Zur Auswahl stehen Personen mit dem Recht «Projekt-Mgt verwenden» sowie Admins. Du wirst automatisch Mitglied.')}</p>
             <PersonenFilter personen={profiles} firmen={companies} wert={mitgliedFilter} onChange={setMitgliedFilter} txt={txt} />
             <div className="border border-gray-200 rounded-md max-h-48 overflow-y-auto divide-y divide-gray-100">
               {filterePersonen(profiles, mitgliedFilter).length === 0 && (

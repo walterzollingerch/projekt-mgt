@@ -69,9 +69,9 @@ export interface ProjektMgtHost {
   mails?: boolean
 
   /**
-   * Überschreibungen einzelner Beschriftungen. Schlüssel sind die
-   * deutschen Originaltexte. Wird in Phase 2 von der Oberfläche
-   * benutzt; heute noch ohne Wirkung.
+   * Überschreibungen einzelner Texte auf dem Server (`t()`). Die
+   * Oberfläche liest sie NICHT — Client-Komponenten bekommen ihr
+   * Wörterbuch als Prop `texte` (siehe `src/ui/texte.ts`).
    */
   texte?: Record<string, string>
 }
