@@ -742,7 +742,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
       <div className="flex items-center gap-1 border-b border-gray-200 mb-4 -mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto">
         {([
           ['projekte', txt('Projekte ({0})', sichtbareProjekteAnzahl)],
-          ['faellig', `Fällig${faelligZusatz ? ` (${faelligZusatz})` : ''}`],
+          ['faellig', `${txt('Fällig')}${faelligZusatz ? ` (${faelligZusatz})` : ''}`],
           ['suche', txt('Suche')],
         ] as const).map(([key, label]) => (
           <button
