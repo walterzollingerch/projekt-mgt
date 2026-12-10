@@ -17,7 +17,7 @@ import PersonenFilter, { filterePersonen, leererPersonenFilter } from './kompone
 import { TAG_FARBEN, TAG_FARB_LABELS, TAG_CHIP_WAEHLBAR, ordnerFarbKlassen, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
 import { planLesen, type ImportPlan } from '../logik/csvImport'
-import { machT, type Woerterbuch } from './texte'
+import { einsetzen, machT, type Woerterbuch } from './texte'
 
 interface ProfileOption {
   id: string
@@ -450,6 +450,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   }, [focusNotes, detailTask, notesLoading])
 
   const offeneAnzahl = useMemo(() => tasks.filter(t => t.status === 'offen').length, [tasks])
+  const archivAnzahl = useMemo(() => tasks.filter(t => t.status === 'geschlossen').length, [tasks])
 
   // Offene Tasks nach Ordner gruppiert; Aufgaben ohne Ordner stehen
   // als letzte Gruppe. Ordner ohne offene Aufgaben bleiben sichtbar —
@@ -1478,7 +1479,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500">
           {hatFaelligkeit(task.due_date) ? (
             <span className={istUeberfaellig(task) ? 'text-red-600 font-semibold' : ''}>
-              Fällig: {formatDate(task.due_date)}
+              {txt('Fällig:')} {formatDate(task.due_date)}
             </span>
           ) : (
             <span className={`inline-flex items-center gap-1 ${task.status === 'offen' ? 'text-amber-700 font-medium' : ''}`}>
@@ -1496,16 +1497,16 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             const kinder = tasks.filter(t => t.parent_task_id === task.id)
             if (kinder.length === 0) return null
             const erledigt = kinder.filter(k => k.status === 'geschlossen').length
-            return <span title={txt('Unter-Tasks erledigt')}>{erledigt}/{kinder.length} Unter-Tasks</span>
+            return <span title={txt('Unter-Tasks erledigt')}>{txt('{0}/{1} Unter-Tasks', erledigt, kinder.length)}</span>
           })()}
           {task.status === 'geschlossen' && task.closed_at && (
-            <span>Geschlossen: {formatDate(task.closed_at)}</span>
+            <span>{txt('Geschlossen: {0}', formatDate(task.closed_at))}</span>
           )}
           {/* Im Offen-Tab steht der Ordner schon über der Gruppe */}
           {task.status === 'geschlossen' && task.folder_id && (
             <span className="inline-flex items-center gap-1">
               <Folder size={12} />
-              {folders.find(f => f.id === task.folder_id)?.name ?? 'Ordner'}
+              {folders.find(f => f.id === task.folder_id)?.name ?? txt('Ordner')}
             </span>
           )}
         </div>
@@ -1662,7 +1663,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   return (
     <div className={eingebettet ? undefined : "max-w-5xl mx-auto px-4 py-6 sm:py-8"}>
       <Link href={zurueckHref} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--pm-akzent,#1a5276)] hover:underline mb-4">
-        <ArrowLeft size={15} /> {zurueckQuery ? txt('Zurück zur Übersicht') : 'Alle Projekte'}
+        <ArrowLeft size={15} /> {zurueckQuery ? txt('Zurück zur Übersicht') : txt('Alle Projekte')}
       </Link>
 
       {moveHinweis && (
@@ -1690,16 +1691,16 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {darfVerwalten && (
             <>
               <Button variant="outline" size="sm" className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap" onClick={() => { setProjectForm({ name: project.name, beschreibung: project.beschreibung ?? '' }); setError(''); setProjectModalOpen(true) }}>
-                <Pencil size={14} /> Bearbeiten
+                <Pencil size={14} /> {txt('Bearbeiten')}
               </Button>
               <Button variant="outline" size="sm" className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap" onClick={() => setMemberModalOpen(true)}>
-                <Users size={14} /> Mitglieder ({members.length})
+                <Users size={14} /> {txt('Mitglieder ({0})', members.length)}
               </Button>
             </>
           )}
           {darfTasksBearbeiten && (
             <Button variant="outline" size="sm" className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap" onClick={() => oeffneOrdnerVerwaltung()}>
-              <FolderTree size={14} /> Ordner ({folders.length})
+              <FolderTree size={14} /> {txt('Ordner ({0})', folders.length)}
             </Button>
           )}
           {darfVerwalten && (
@@ -1709,7 +1710,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap"
               onClick={() => { setTagError(''); setEditTagId(null); setNeuerTagName(''); setTagModalOpen(true) }}
             >
-              <Tags size={14} /> Tags ({tags.length})
+              <Tags size={14} /> {txt('Tags ({0})', tags.length)}
             </Button>
           )}
           {darfTasksBearbeiten && (
@@ -1725,7 +1726,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {/* Hauptaktion — auf dem Handy über die ganze Breite. */}
           {darfTasksBearbeiten && (
             <Button size="sm" className="w-full sm:w-auto py-2.5 sm:py-1.5 whitespace-nowrap" onClick={() => { setTaskForm(emptyTaskForm); setSubtaskParent(null); setError(''); setTaskModalOpen(true) }}>
-              <Plus size={16} /> Neuer Task
+              <Plus size={16} /> {txt('Neuer Task')}
             </Button>
           )}
         </div>
@@ -1746,13 +1747,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           onClick={() => setTab('offen')}
           className={`px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'offen' ? 'border-[var(--pm-akzent,#1a5276)] text-[var(--pm-akzent,#1a5276)]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
-          Offen ({offeneAnzahl})
+          {txt('Offen ({0})', offeneAnzahl)}
         </button>
         <button
           onClick={() => setTab('archiv')}
           className={`px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'archiv' ? 'border-[var(--pm-akzent,#1a5276)] text-[var(--pm-akzent,#1a5276)]' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
-          Archiv ({tasks.filter(t => t.status === 'geschlossen').length})
+          {txt('Archiv ({0})', archivAnzahl)}
         </button>
         {/* Anordnung der offenen Aufgaben — im eigenen Projekt ohne
             das Personen-Board, dort gibt es nur eine Person */}
@@ -1801,7 +1802,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       {tags.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 mb-4">
           <span className="inline-flex items-center gap-1 text-xs text-gray-500 mr-0.5">
-            <Tags size={13} /> Tags:
+            <Tags size={13} /> {txt('Tags:')}
           </span>
           {tags.map(t => {
             const aktiv = filterTags.has(t.id)
@@ -1825,7 +1826,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               onClick={() => setFilterTags(new Set())}
               className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 px-2 py-1"
             >
-              <X size={12} /> Filter zurücksetzen
+              <X size={12} /> {txt('Filter zurücksetzen')}
             </button>
           )}
         </div>
@@ -2051,7 +2052,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       : <ChevronRight size={16} className="text-gray-400 shrink-0" />}
                     <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[var(--pm-akzent,#1a5276)]') : 'text-gray-400'}`} />
                     <span className={`text-sm font-semibold truncate ${folder ? 'text-gray-800' : 'text-gray-500'}`}>
-                      {folder ? folder.name : 'Ohne Ordner'}
+                      {folder ? folder.name : txt('Ohne Ordner')}
                     </span>
                     <span className="ml-auto shrink-0 text-xs text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">
                       {eintraege.length}
@@ -2133,8 +2134,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {error && <p className="text-sm text-red-600">{error}</p>}
           {subtaskParent && (
             <p className="text-sm text-gray-600 bg-[var(--pm-akzent-hell,#eaf2f8)] rounded-md px-3 py-2">
-              Wird als Unter-Task von <strong>«{subtaskParent.titel}»</strong> angelegt.
-              Der Mutter-Task kann erst geschlossen werden, wenn alle Unter-Tasks geschlossen sind.
+              {einsetzen(
+                txt('Wird als Unter-Task von {0} angelegt. Der Mutter-Task kann erst geschlossen werden, wenn alle Unter-Tasks geschlossen sind.'),
+                <strong key="titel">{txt('«{0}»', subtaskParent.titel)}</strong>,
+              )}
             </p>
           )}
           <Input
@@ -2210,7 +2213,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           )}
           {subtaskParent && subtaskParent.folder_id && (
             <p className="text-xs text-gray-500">
-              Der Unter-Task liegt im Ordner «{folders.find(f => f.id === subtaskParent.folder_id)?.name ?? txt('Unbekannt')}» des Mutter-Tasks.
+              {txt('Der Unter-Task liegt im Ordner «{0}» des Mutter-Tasks.', folders.find(f => f.id === subtaskParent.folder_id)?.name ?? txt('Unbekannt'))}
             </p>
           )}
           {tags.length === 0 && !istEigenesProjekt && (
@@ -2262,7 +2265,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   löschen (Policy tasks_delete_eigen) */}
               {(isManager || istEigenesProjekt) && (
                 <Button variant="danger" onClick={handleDeleteTask} loading={loading} className="sm:mr-auto">
-                  <Trash2 size={14} /> Löschen
+                  <Trash2 size={14} /> {txt('Löschen')}
                 </Button>
               )}
               {detailTask.status === 'offen' ? (
@@ -2274,13 +2277,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     disabled={detailOffeneKinder > 0}
                     title={detailOffeneKinder > 0 ? txt('Erst möglich, wenn alle Unter-Tasks geschlossen sind ({0} offen)', detailOffeneKinder) : undefined}
                   >
-                    <CheckCircle2 size={15} />{txt('Schliessen')}<span className="hidden sm:inline">&nbsp;&amp; archivieren</span>
+                    <CheckCircle2 size={15} />{txt('Schliessen')}<span className="hidden sm:inline">&nbsp;{txt('& archivieren')}</span>
                   </Button>
                   <Button onClick={handleSaveDetail} loading={loading}>{txt('Speichern')}</Button>
                 </>
               ) : (
                 <Button variant="secondary" onClick={handleReactivate} loading={loading}>
-                  <RotateCcw size={15} /> Reaktivieren
+                  <RotateCcw size={15} /> {txt('Reaktivieren')}
                 </Button>
               )}
             </>
@@ -2304,12 +2307,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 onClick={() => openDetail(detailMutter)}
                 className="self-start inline-flex items-center gap-1 text-xs text-[var(--pm-akzent,#1a5276)] bg-[var(--pm-akzent-hell,#eaf2f8)] rounded-full px-2.5 py-1 hover:bg-[var(--pm-akzent-mittel,#d4e6f1)] transition-colors"
               >
-                Unter-Task von «{detailMutter.titel}»
+                {txt('Unter-Task von «{0}»', detailMutter.titel)}
               </button>
             )}
             {detailOffeneKinder > 0 && detailTask.status === 'offen' && (
               <p className="text-xs text-amber-700 bg-amber-50 rounded-md px-3 py-2">
-                Dieser Task kann erst geschlossen werden, wenn alle Unter-Tasks geschlossen sind ({detailOffeneKinder} noch offen).
+                {txt('Dieser Task kann erst geschlossen werden, wenn alle Unter-Tasks geschlossen sind ({0} noch offen).', detailOffeneKinder)}
               </p>
             )}
             {detailTask.status === 'offen' ? (
@@ -2393,7 +2396,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 )}
                 {detailTask.parent_task_id && detailTask.folder_id && (
                   <p className="text-xs text-gray-500">
-                    Ordner: «{folders.find(f => f.id === detailTask.folder_id)?.name ?? txt('Unbekannt')}» — Unter-Tasks folgen dem Ordner des Mutter-Tasks.
+                    {txt('Ordner: «{0}» — Unter-Tasks folgen dem Ordner des Mutter-Tasks.', folders.find(f => f.id === detailTask.folder_id)?.name ?? txt('Unbekannt'))}
                   </p>
                 )}
                 {tags.length === 0 && !istEigenesProjekt && (
@@ -2423,7 +2426,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     </div>
                     {detailFirmenwechsel
                       ? detailZielProjekt?.company_name
-                        ? <p className="text-xs text-amber-700">Tags gelten pro Firma — beim Wechsel zu «{detailZielProjekt.company_name}» fallen sie weg.</p>
+                        ? <p className="text-xs text-amber-700">{txt('Tags gelten pro Firma — beim Wechsel zu «{0}» fallen sie weg.', detailZielProjekt.company_name)}</p>
                         : <p className="text-xs text-amber-700">{txt('Tags gelten pro Firma — im eigenen Projekt fallen sie weg.')}</p>
                       : <p className="text-xs text-gray-500">{txt('Mehrfachauswahl möglich. Tags gelten für alle Projekte von {0}.', project.company?.name ?? txt('dieser Firma'))}</p>}
                   </div>
@@ -2475,12 +2478,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 )}
                 {detailTask.beschreibung && <TextMitLinks text={detailTask.beschreibung} className="mt-1 whitespace-pre-wrap" />}
                 <div className="flex flex-wrap gap-4 mt-3 text-xs text-gray-500">
-                  <span>{hatFaelligkeit(detailTask.due_date) ? <>Fällig: {formatDate(detailTask.due_date)}</> : txt('Ohne Fälligkeitsdatum')}</span>
-                  <span>Zuständig: {detailTask.assignee?.full_name ?? txt('Nicht zugewiesen')}</span>
+                  <span>{hatFaelligkeit(detailTask.due_date) ? <>{txt('Fällig:')} {formatDate(detailTask.due_date)}</> : txt('Ohne Fälligkeitsdatum')}</span>
+                  <span>{txt('Zuständig: {0}', detailTask.assignee?.full_name ?? txt('Nicht zugewiesen'))}</span>
                   {detailTask.folder_id && (
-                    <span>Ordner: {folders.find(f => f.id === detailTask.folder_id)?.name ?? txt('Unbekannt')}</span>
+                    <span>{txt('Ordner: {0}', folders.find(f => f.id === detailTask.folder_id)?.name ?? txt('Unbekannt'))}</span>
                   )}
-                  {detailTask.closed_at && <span>Geschlossen: {formatDate(detailTask.closed_at)}</span>}
+                  {detailTask.closed_at && <span>{txt('Geschlossen: {0}', formatDate(detailTask.closed_at))}</span>}
                 </div>
               </div>
             )}
@@ -2504,7 +2507,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         setTaskModalOpen(true)
                       }}
                     >
-                      <Plus size={14} /> Unter-Task anlegen
+                      <Plus size={14} /> {txt('Unter-Task anlegen')}
                     </Button>
                   )}
                 </div>
@@ -2548,7 +2551,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         className="inline-flex items-center gap-1 bg-gray-100 text-gray-600 rounded-full px-2 py-0.5"
                         title={txt('Der Verantwortliche wird bei jeder Notiz automatisch informiert')}
                       >
-                        {detailTask.assignee.full_name} (verantwortlich)
+                        {txt('{0} (verantwortlich)', detailTask.assignee.full_name)}
                       </span>
                     )}
                     {detailErsteller && (
@@ -2556,7 +2559,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         className="inline-flex items-center gap-1 bg-gray-100 text-gray-600 rounded-full px-2 py-0.5"
                         title={txt('Der Ersteller der Aufgabe wird bei jeder Notiz automatisch informiert')}
                       >
-                        {detailErsteller.full_name} (Ersteller)
+                        {txt('{0} (Ersteller)', detailErsteller.full_name)}
                       </span>
                     )}
                     {watchers.filter(w => w.profile_id !== detailTask.assignee_id && w.profile_id !== detailTask.created_by).map(w => (
@@ -2665,7 +2668,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         disabled={!noteText.trim() || noteSaving !== ''}
                         className="w-full sm:w-auto py-2.5 sm:py-1.5"
                       >
-                        Anfügen
+                        {txt('Anfügen')}
                       </Button>
                       {/* Schlussnotiz — der häufige Fall: die letzte
                           Notiz erledigt die Aufgabe gleich mit. Eine
@@ -2704,11 +2707,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         size="lg"
       >
         <p className="text-xs text-gray-500 mb-3">
-          Ordner gliedern die Aufgaben dieses Projekts. Jede Aufgabe kann einem
-          Ordner zugewiesen werden und erscheint dann in dessen Gruppe;
-          Unter-Tasks folgen automatisch dem Ordner ihres Mutter-Tasks.
-          In der Ansicht «Board» ist jeder Ordner eine Spalte; in Liste und Board lässt sich eine Aufgabe mit der Maus in einen anderen Ordner ziehen.
-          Löschen ist erst möglich, wenn keine offenen Aufgaben mehr im Ordner liegen.
+          {txt('Ordner gliedern die Aufgaben dieses Projekts. Jede Aufgabe kann einem Ordner zugewiesen werden und erscheint dann in dessen Gruppe; Unter-Tasks folgen automatisch dem Ordner ihres Mutter-Tasks. In der Ansicht «Board» ist jeder Ordner eine Spalte; in Liste und Board lässt sich eine Aufgabe mit der Maus in einen anderen Ordner ziehen. Löschen ist erst möglich, wenn keine offenen Aufgaben mehr im Ordner liegen.')}
         </p>
         {folderError && <p className="text-sm text-red-600 mb-3">{folderError}</p>}
 
@@ -2740,10 +2739,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         disabled={!editFolderName.trim()}
                         className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap"
                       >
-                        Speichern
+                        {txt('Speichern')}
                       </Button>
                       <Button variant="ghost" size="sm" onClick={() => setEditFolderId(null)} className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap">
-                        Abbrechen
+                        {txt('Abbrechen')}
                       </Button>
                     </div>
                   </div>
@@ -2812,7 +2811,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             disabled={!neuerFolderName.trim()}
             className="shrink-0 py-2.5 sm:py-2"
           >
-            <Plus size={16} /> Anlegen
+            <Plus size={16} /> {txt('Anlegen')}
           </Button>
         </div>
         <div className="mt-2">{renderOrdnerFarbwahl(neuerFolderFarbe, setNeuerFolderFarbe)}</div>
@@ -2857,10 +2856,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         disabled={!editTagName.trim()}
                         className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap"
                       >
-                        Speichern
+                        {txt('Speichern')}
                       </Button>
                       <Button variant="ghost" size="sm" onClick={() => setEditTagId(null)} className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap">
-                        Abbrechen
+                        {txt('Abbrechen')}
                       </Button>
                     </div>
                   </div>
@@ -2882,7 +2881,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   <div className="min-w-0 flex-1">
                     <TagChip name={t.name} farbe={t.farbe} size="sm" />
                     <div className="text-xs text-gray-400 mt-1">
-                      {tagVerwendung(t.id)} {tagVerwendung(t.id) === 1 ? 'Aufgabe' : 'Aufgaben'} in diesem Projekt
+                      {txt(tagVerwendung(t.id) === 1 ? '{0} Aufgabe in diesem Projekt' : '{0} Aufgaben in diesem Projekt', tagVerwendung(t.id))}
                     </div>
                   </div>
                   <div className="flex items-center shrink-0">
@@ -2946,7 +2945,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               disabled={!neuerTagName.trim()}
               className="shrink-0 py-2.5 sm:py-2"
             >
-              <Plus size={16} /> Anlegen
+              <Plus size={16} /> {txt('Anlegen')}
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -2969,13 +2968,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           jemanden aus dem Projekt entfernt */}
       <Modal open={memberModalOpen} onClose={() => { setMemberError(''); setMemberFilter(leererPersonenFilter); setMemberModalOpen(false) }} title={txt('Projektmitglieder')} size="lg">
         <p className="text-xs text-gray-500 mb-3">
-          Nur Mitglieder können Tasks zugewiesen bekommen. Zur Auswahl stehen
-          Personen mit dem Recht «Projekt-Mgt verwenden» sowie Admins.
-          Beim Zufügen oder Entfernen wird die Person per Mail informiert.
+          {txt('Nur Mitglieder können Tasks zugewiesen bekommen. Zur Auswahl stehen Personen mit dem Recht «Projekt-Mgt verwenden» sowie Admins. Beim Zufügen oder Entfernen wird die Person per Mail informiert.')}
         </p>
         {memberError && <p className="text-sm text-red-600 mb-3">{memberError}</p>}
 
-        <h4 className="text-sm font-semibold text-gray-700 mb-2">Mitglieder ({members.length})</h4>
+        <h4 className="text-sm font-semibold text-gray-700 mb-2">{txt('Mitglieder ({0})', members.length)}</h4>
         <div className="border border-gray-200 rounded-md divide-y divide-gray-100 mb-4">
           {members.length === 0 && <p className="px-3 py-2 text-sm text-gray-400">{txt('Noch keine Mitglieder.')}</p>}
           {members.map(m => (
@@ -2991,7 +2988,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 onClick={() => handleRemoveMember(m.profile_id)}
                 className="shrink-0 text-red-600 hover:bg-red-50"
               >
-                <UserMinus size={14} /> Entfernen
+                <UserMinus size={14} /> {txt('Entfernen')}
               </Button>
             </div>
           ))}
@@ -3015,7 +3012,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 onClick={() => handleAddMember(p.id)}
                 className="shrink-0"
               >
-                <UserPlus size={14} /> Hinzufügen
+                <UserPlus size={14} /> {txt('Hinzufügen')}
               </Button>
             </div>
           ))}

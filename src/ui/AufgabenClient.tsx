@@ -346,7 +346,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
     return (
       <div className="flex flex-wrap items-center gap-1.5 mb-4">
         <span className="inline-flex items-center gap-1 text-xs text-gray-500 mr-0.5">
-          <Tags size={13} /> Tags:
+          <Tags size={13} /> {txt('Tags:')}
         </span>
         {tagsNachFirma.map(gruppe => (
           <div key={gruppe.name} className="flex flex-wrap items-center gap-1.5">

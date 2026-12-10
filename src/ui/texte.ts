@@ -1,3 +1,4 @@
+import { createElement, Fragment, type ReactNode } from 'react'
 // ============================================================
 // Übersetzung der Oberfläche.
 //
@@ -41,3 +42,21 @@ export function machT(texte?: Woerterbuch) {
 }
 
 export type T = ReturnType<typeof machT>
+
+/**
+ * Setzt React-Knoten an die Platzhalter `{0}`, `{1}` … eines bereits
+ * übersetzten Textes — für Sätze mit Hervorhebung mitten im Satz:
+ *
+ *   einsetzen(txt('Wird als Unter-Task von {0} angelegt.'), <strong>…</strong>)
+ *
+ * `txt()` ohne Werte lässt die Platzhalter stehen, und
+ * `werkzeug/texte-pruefen.mjs` findet den Schlüssel wie gewohnt.
+ */
+export function einsetzen(text: string, ...knoten: ReactNode[]): ReactNode {
+  const teile = text.split(/\{(\d+)\}/)
+  return createElement(
+    Fragment,
+    null,
+    ...teile.map((teil, i) => createElement(Fragment, { key: i }, i % 2 === 1 ? knoten[Number(teil)] : teil)),
+  )
+}
