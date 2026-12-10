@@ -6,11 +6,18 @@
 // benutzt (siehe README, Abschnitt «Einbinden»).
 //
 // Sprache: Deutsch ist die führende Sprache und im Modul fest
-// eingebaut. `texte` ist die Stelle, an der eine App einzelne
-// Beschriftungen überschreibt — fehlt ein Eintrag, bleibt der
-// deutsche Text stehen. Damit ist eine unvollständige Übersetzung
+// eingebaut. `texte` bzw. `texteFuer` ist die Stelle, an der eine App
+// einzelne Beschriftungen überschreibt — fehlt ein Eintrag, bleibt
+// der deutsche Text stehen. Damit ist eine unvollständige Übersetzung
 // sichtbar, aber nie kaputt.
+//
+// Mails gehen in der Sprache der EMPFÄNGERIN (`sprachen`),
+// Fehlermeldungen der Routen in der Sprache der Person, die gerade
+// fragt (`anfrageSprache`). Eine App ohne diese Einträge bleibt
+// deutsch bzw. bei ihrem einen Wörterbuch `texte`.
 // ============================================================
+
+import { machT, type T, type Woerterbuch } from './texte'
 
 export interface ProjektMgtHost {
   /** Basis-Adresse für Links in Benachrichtigungen, OHNE Schrägstrich am Ende */
@@ -69,11 +76,33 @@ export interface ProjektMgtHost {
   mails?: boolean
 
   /**
-   * Überschreibungen einzelner Texte auf dem Server (`t()`). Die
-   * Oberfläche liest sie NICHT — Client-Komponenten bekommen ihr
-   * Wörterbuch als Prop `texte` (siehe `src/ui/texte.ts`).
+   * Überschreibungen einzelner Texte auf dem Server (`t()`), für eine
+   * App mit EINER Sprache. Die Oberfläche liest sie NICHT — Client-
+   * Komponenten bekommen ihr Wörterbuch als Prop `texte` (siehe
+   * `src/ui/texte.ts`).
    */
-  texte?: Record<string, string>
+  texte?: Woerterbuch
+
+  /**
+   * Wörterbuch für eine Sprache (z.B. `en`); `undefined` heisst
+   * Deutsch. Hat Vorrang vor `texte`. Dasselbe Wörterbuch, das die
+   * Seite der Oberfläche als Prop gibt — `werkzeug/texte-pruefen.mjs`
+   * prüft Oberfläche, Mails und Fehlermeldungen in einem Zug.
+   */
+  texteFuer?: (sprache: string) => Woerterbuch | undefined
+
+  /**
+   * Sprache je Profil-ID, für Mails. Fehlt eine ID in der Antwort,
+   * geht ihre Mail deutsch. Wirft die Funktion, ebenfalls — eine Mail
+   * scheitert nie an der Sprache.
+   */
+  sprachen?: (profileIds: string[]) => Promise<Map<string, string>>
+
+  /**
+   * Sprache der Person, die die laufende Anfrage stellt — für die
+   * Fehlermeldungen der Routen. Wird nur bei einem Fehler gefragt.
+   */
+  anfrageSprache?: () => Promise<string | undefined>
 }
 
 let host: ProjektMgtHost | null = null
@@ -101,4 +130,34 @@ export function hostLesen(): ProjektMgtHost {
 /** Text übersetzen; ohne Eintrag bleibt der deutsche Originaltext stehen. */
 export function t(deutsch: string): string {
   return host?.texte?.[deutsch] ?? deutsch
+}
+
+/** Übersetzungsfunktion für eine Sprache; ohne Sprache wie `t()`. */
+export function tFuer(sprache?: string): T {
+  return machT((sprache ? host?.texteFuer?.(sprache) : undefined) ?? host?.texte)
+}
+
+/** Region für Datumsformate: `de-CH`, `en-CH` … */
+export function localeFuer(sprache?: string): string {
+  return `${sprache || 'de'}-CH`
+}
+
+/** Sprache einer Empfängerin; im Zweifel `undefined` (= Deutsch). */
+export async function spracheVon(profileId?: string | null): Promise<string | undefined> {
+  if (!profileId || !host?.sprachen) return undefined
+  try {
+    return (await host.sprachen([profileId])).get(profileId)
+  } catch (fehler) {
+    console.error('Projekt-Mgt: Sprache der Empfängerin nicht lesbar, Mail geht deutsch:', fehler)
+    return undefined
+  }
+}
+
+/** Sprache der fragenden Person; im Zweifel `undefined` (= Deutsch). */
+export async function anfrageSprache(): Promise<string | undefined> {
+  try {
+    return await host?.anfrageSprache?.()
+  } catch {
+    return undefined
+  }
 }

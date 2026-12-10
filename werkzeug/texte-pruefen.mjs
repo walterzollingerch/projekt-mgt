@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // ============================================================
-// Vergleicht ein Übersetzungs-Wörterbuch mit den Texten, die die
-// Oberfläche tatsächlich benutzt.
+// Vergleicht ein Übersetzungs-Wörterbuch mit den Texten, die das
+// Paket tatsächlich benutzt: Oberfläche, Mails und Fehlermeldungen
+// (seit v1.30.0 alle in einem Wörterbuch).
 //
 //   node werkzeug/texte-pruefen.mjs <pfad-zum-woerterbuch.ts>
 //
@@ -24,7 +25,7 @@ const wurzel = join(dirname(fileURLToPath(import.meta.url)), '..')
 function dateien(verzeichnis) {
   return readdirSync(verzeichnis, { withFileTypes: true }).flatMap(e =>
     e.isDirectory() ? dateien(join(verzeichnis, e.name))
-    : e.name.endsWith('.tsx') ? [join(verzeichnis, e.name)] : []
+    : /\.tsx?$/.test(e.name) ? [join(verzeichnis, e.name)] : []
   )
 }
 
@@ -35,11 +36,26 @@ function dateien(verzeichnis) {
 // Deshalb wird die schliessende Klammer gesucht und alles darin
 // ausgewertet — ein blosses Muster auf `txt('` übersieht diese Fälle
 // und meldet die Einträge dann fälschlich als verwaist.
+//
+// Auf dem Server zählen dazu die Fehler der Fachlogik
+// (`fail(400, '…')`) und der Routen (`fehlerAntwort(400, '…')`) —
+// deren deutscher Text ist der Schlüssel fürs Wörterbuch.
+const AUFRUFE = ['txt(', 'fail(', 'fehlerAntwort(']
+
 function textenAusAufrufen(quelle) {
   const gefunden = []
+  for (const aufruf of AUFRUFE) gefunden.push(...texteAus(quelle, aufruf))
+  // Statuscodes, Fehlercodes der Datenbank: keine Texte
+  return gefunden.filter(t => !/^\d+$/.test(t))
+}
+
+function texteAus(quelle, aufruf) {
+  const gefunden = []
   let i = 0
-  while ((i = quelle.indexOf('txt(', i)) !== -1) {
-    let tiefe = 0, j = i + 3, inZeichenkette = null, argument = ''
+  while ((i = quelle.indexOf(aufruf, i)) !== -1) {
+    // `xyztxt(` oder `.fail(` sind andere Funktionen
+    if (/[\w.$]/.test(quelle[i - 1] ?? '')) { i += aufruf.length; continue }
+    let tiefe = 0, j = i + aufruf.length - 1, inZeichenkette = null, argument = ''
     for (; j < quelle.length; j++) {
       const c = quelle[j]
       if (inZeichenkette) {
@@ -61,13 +77,13 @@ function textenAusAufrufen(quelle) {
 }
 
 const imPaket = new Set()
-for (const f of dateien(join(wurzel, 'src/ui'))) {
+for (const f of dateien(join(wurzel, 'src'))) {
   for (const t of textenAusAufrufen(readFileSync(f, 'utf8'))) imPaket.add(t)
 }
 
 const pfad = process.argv[2]
 if (!pfad) {
-  console.log(`${imPaket.size} Texte in der Oberfläche:`)
+  console.log(`${imPaket.size} Texte im Paket:`)
   for (const t of [...imPaket].sort()) console.log('  ' + t)
   process.exit(0)
 }
@@ -80,7 +96,7 @@ for (const m of quelle.matchAll(/^\s*'((?:[^'\\]|\\.)*)':/gm)) imBuch.add(m[1])
 const fehlt = [...imPaket].filter(t => !imBuch.has(t)).sort()
 const verwaist = [...imBuch].filter(t => !imPaket.has(t)).sort()
 
-console.log(`Oberfläche: ${imPaket.size} Texte · Wörterbuch: ${imBuch.size} Einträge`)
+console.log(`Paket: ${imPaket.size} Texte · Wörterbuch: ${imBuch.size} Einträge`)
 if (fehlt.length) {
   console.log(`\nFEHLT (${fehlt.length}) — erscheint auf Deutsch:`)
   for (const t of fehlt) console.log('  ' + t)

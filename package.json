@@ -1,6 +1,6 @@
 {
   "name": "@tomtalent/projekt-mgt",
-  "version": "1.29.1",
+  "version": "1.30.0",
   "private": false,
   "description": "Projekt-Mgt — Projekte, Aufgaben, Ordner, Tags, Notizen und MCP-Zugang. Geteilt zwischen TT Portal und Terramay.",
   "type": "module",

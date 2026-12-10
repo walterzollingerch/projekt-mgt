@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createTask, updateTask, addTaskNote } from '../logik/service'
 import { istGueltigeAktion, aktionKurz, type ScreeningAktion } from '../logik/screening'
 import { angemeldet, istAbbruch } from './helfer'
+import { anfrageSprache, tFuer } from '../host'
+import { fehlerAntwort } from '../logik/http'
+import { machT, type T } from '../texte'
 import type { Db, Json } from '../typen'
 
 // ============================================================
@@ -22,6 +25,8 @@ import type { Db, Json } from '../typen'
 
 export const maxDuration = 120
 
+const deutsch = machT()
+
 /** Mehr als das ist kein bestätigter Vorschlag mehr */
 const MAX_AKTIONEN = 50
 const ANHANG_MAX_BYTES = 10 * 1024 * 1024
@@ -39,8 +44,10 @@ interface AktionErgebnis {
   nr: number
   typ: string
   ok: boolean
-  /** Kurzform der ausgeführten Aktion bzw. der Grund des Scheiterns */
+  /** Kurzform der ausgeführten Aktion bzw. der Grund des Scheiterns — deutsch, so steht sie im Protokoll */
   meldung: string
+  /** Dasselbe in der Sprache der Person; nur in der Antwort, nicht im Protokoll */
+  anzeige?: string
   /** Bei «neu» die ID der entstandenen Aufgabe */
   taskId?: string
 }
@@ -52,7 +59,7 @@ export async function POST(request: NextRequest) {
 
   const body = await request.json().catch(() => null)
   if (!body || typeof body !== 'object') {
-    return NextResponse.json({ error: 'Ungültige Anfrage.' }, { status: 400 })
+    return fehlerAntwort(400, 'Ungültige Anfrage.')
   }
   const {
     aktionen: roheAktionen,
@@ -67,16 +74,16 @@ export async function POST(request: NextRequest) {
   }
 
   if (!Array.isArray(roheAktionen) || roheAktionen.length === 0) {
-    return NextResponse.json({ error: 'Keine Aktionen zum Ausführen.' }, { status: 400 })
+    return fehlerAntwort(400, 'Keine Aktionen zum Ausführen.')
   }
   if (roheAktionen.length > MAX_AKTIONEN) {
-    return NextResponse.json({ error: `Höchstens ${MAX_AKTIONEN} Aktionen auf einmal.` }, { status: 400 })
+    return fehlerAntwort(400, 'Höchstens {0} Aktionen auf einmal.', MAX_AKTIONEN)
   }
 
   const aktionen: ScreeningAktion[] = []
   for (const roh of roheAktionen) {
     if (!istGueltigeAktion(roh)) {
-      return NextResponse.json({ error: 'Eine der Aktionen hat eine ungültige Form.' }, { status: 400 })
+      return fehlerAntwort(400, 'Eine der Aktionen hat eine ungültige Form.')
     }
     aktionen.push(roh)
   }
@@ -84,9 +91,10 @@ export async function POST(request: NextRequest) {
   const ohneMail = !mailsSenden
   const beleg = pruefeDokument(dokument, userId)
 
+  const txt = tFuer(await anfrageSprache())
   const ergebnisse: AktionErgebnis[] = []
   for (const aktion of aktionen) {
-    ergebnisse.push(await fuehreAus(supabase, userId, aktion, ohneMail, beleg))
+    ergebnisse.push(await fuehreAus(supabase, userId, aktion, ohneMail, beleg, txt))
   }
 
   // Protokoll. Scheitert es, ist das kein Grund, die bereits
@@ -99,12 +107,12 @@ export async function POST(request: NextRequest) {
     datei_name: beleg?.name ?? null,
     mails_gesendet: !ohneMail,
     aktionen: aktionen as unknown as Json,
-    ergebnis: ergebnisse as unknown as Json,
+    ergebnis: ergebnisse.map(({ anzeige: _anzeige, ...e }) => e) as unknown as Json,
   })
   if (protokollFehler) console.error('Screening-Lauf konnte nicht protokolliert werden:', protokollFehler)
 
   return NextResponse.json({
-    ergebnisse,
+    ergebnisse: ergebnisse.map(({ anzeige, ...e }) => ({ ...e, meldung: anzeige ?? e.meldung })),
     erfolgreich: ergebnisse.filter(e => e.ok).length,
     gescheitert: ergebnisse.filter(e => !e.ok).length,
   })
@@ -128,9 +136,14 @@ async function fuehreAus(
   userId: string,
   aktion: ScreeningAktion,
   ohneMail: boolean,
-  beleg: Dokument | null
+  beleg: Dokument | null,
+  txt: T
 ): Promise<AktionErgebnis> {
   const basis = { nr: aktion.nr, typ: aktion.typ }
+  // Erfolg: deutsch fürs Protokoll, übersetzt für die Anzeige
+  const geschafft = () => ({ meldung: aktionKurz(aktion), anzeige: aktionKurz(aktion, txt) })
+  const gescheitert = (r: { error: string; schluessel?: string; werte?: (string | number)[] }) =>
+    ({ meldung: r.error, anzeige: r.schluessel ? txt(r.schluessel, ...(r.werte ?? [])) : r.error })
   try {
     switch (aktion.typ) {
       case 'neu': {
@@ -149,8 +162,8 @@ async function fuehreAus(
           { ohneMail }
         )
         return r.ok
-          ? { ...basis, ok: true, meldung: aktionKurz(aktion), taskId: r.data.task.id }
-          : { ...basis, ok: false, meldung: r.error }
+          ? { ...basis, ok: true, ...geschafft(), taskId: r.data.task.id }
+          : { ...basis, ok: false, ...gescheitert(r) }
       }
 
       case 'aktualisieren': {
@@ -167,8 +180,8 @@ async function fuehreAus(
 
         const r = await updateTask(supabase, userId, aktion.taskId, input, { ohneMail })
         return r.ok
-          ? { ...basis, ok: true, meldung: aktionKurz(aktion), taskId: aktion.taskId }
-          : { ...basis, ok: false, meldung: r.error }
+          ? { ...basis, ok: true, ...geschafft(), taskId: aktion.taskId }
+          : { ...basis, ok: false, ...gescheitert(r) }
       }
 
       case 'notiz':
@@ -177,8 +190,8 @@ async function fuehreAus(
         if (aktion.typ === 'schliessen' && !aktion.text) {
           const r = await updateTask(supabase, userId, aktion.taskId, { action: 'schliessen' }, { ohneMail })
           return r.ok
-            ? { ...basis, ok: true, meldung: aktionKurz(aktion), taskId: aktion.taskId }
-            : { ...basis, ok: false, meldung: r.error }
+            ? { ...basis, ok: true, ...geschafft(), taskId: aktion.taskId }
+            : { ...basis, ok: false, ...gescheitert(r) }
         }
 
         const anhang = beleg ? await anhangKopieren(supabase, beleg, aktion.taskId) : null
@@ -194,19 +207,24 @@ async function fuehreAus(
           },
           { ohneMail }
         )
-        if (!r.ok) return { ...basis, ok: false, meldung: r.error }
+        if (!r.ok) return { ...basis, ok: false, ...gescheitert(r) }
         // Notiz gespeichert, Schliessen gescheitert (z.B. offene
         // Unter-Aufgaben) — das ist ein Teilerfolg und muss sichtbar
         // sein, sonst gilt die Aufgabe fälschlich als erledigt.
         if (r.data.abschlussFehler) {
-          return { ...basis, ok: false, meldung: `Notiz gespeichert, aber nicht geschlossen: ${r.data.abschlussFehler}` }
+          return {
+            ...basis,
+            ok: false,
+            meldung: deutsch('Notiz gespeichert, aber nicht geschlossen: {0}', r.data.abschlussFehler),
+            anzeige: txt('Notiz gespeichert, aber nicht geschlossen: {0}', r.data.abschlussFehler),
+          }
         }
-        return { ...basis, ok: true, meldung: aktionKurz(aktion), taskId: aktion.taskId }
+        return { ...basis, ok: true, ...geschafft(), taskId: aktion.taskId }
       }
     }
   } catch (err) {
     console.error('Screening-Aktion fehlgeschlagen:', aktion.typ, err)
-    return { ...basis, ok: false, meldung: 'Unerwarteter Fehler bei dieser Aktion.' }
+    return { ...basis, ok: false, meldung: 'Unerwarteter Fehler bei dieser Aktion.', anzeige: txt('Unerwarteter Fehler bei dieser Aktion.') }
   }
 }
 

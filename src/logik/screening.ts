@@ -33,6 +33,7 @@
 // ============================================================
 
 import type { Db } from '../typen'
+import { machT, type T } from '../texte'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -670,15 +671,15 @@ export function istGueltigeAktion(a: unknown): a is ScreeningAktion {
  * Kurzform einer Aktion für Protokoll und Rückmeldung — bewusst ohne
  * Namen und Datumsformatierung, die kennt nur die Oberfläche.
  */
-export function aktionKurz(a: ScreeningAktion): string {
+export function aktionKurz(a: ScreeningAktion, txt: T = machT()): string {
   switch (a.typ) {
     case 'notiz':
-      return 'Notiz angefügt'
+      return txt('Notiz angefügt')
     case 'neu':
-      return `Aufgabe «${a.titel}» eröffnet`
+      return txt('Aufgabe «{0}» eröffnet', a.titel)
     case 'aktualisieren':
-      return 'Aufgabe geändert'
+      return txt('Aufgabe geändert')
     case 'schliessen':
-      return 'Aufgabe geschlossen'
+      return txt('Aufgabe geschlossen')
   }
 }

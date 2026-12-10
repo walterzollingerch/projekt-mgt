@@ -1,14 +1,41 @@
 import { Resend } from 'resend'
 import { escapeHtml, escapeHtmlMitLinks } from '../hilfen'
-import { hostLesen } from '../host'
-import { hatFaelligkeit, istUeberfaelligAm, OHNE_FAELLIGKEIT } from '../logik/faelligkeit'
+import { hostLesen, localeFuer, spracheVon, tFuer } from '../host'
+import { hatFaelligkeit, istUeberfaelligAm } from '../logik/faelligkeit'
+import { machT, type T } from '../texte'
 
-// Datum de-CH formatieren (due_date kommt als YYYY-MM-DD). Ohne
-// Datum steht der Hinweis — seit sql/modul/16 ist die Fälligkeit
-// freiwillig.
-function formatDatum(dateStr: string | null | undefined): string {
-  if (!hatFaelligkeit(dateStr)) return OHNE_FAELLIGKEIT.toLowerCase()
-  return new Date(`${dateStr.slice(0, 10)}T00:00:00`).toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' })
+// ============================================================
+// Sprache: Jede Mail entsteht in der Sprache ihrer Empfängerin
+// (`empfaengerId` → `host.sprachen`, seit v1.30.0). Ohne ID oder ohne
+// Eintrag geht sie deutsch. Übersetzt werden die Sätze der Mail;
+// Titel, Projektnamen und Notiztexte bleiben, wie sie eingegeben
+// wurden.
+// ============================================================
+
+/** Was eine Mail zum Übersetzen braucht */
+export interface Sprachkontext {
+  t: T
+  /** Region fürs Datum, z.B. `de-CH` */
+  locale: string
+}
+
+const DEUTSCH: Sprachkontext = { t: machT(), locale: 'de-CH' }
+
+async function sprachkontext(empfaengerId?: string | null): Promise<Sprachkontext> {
+  const sprache = await spracheVon(empfaengerId)
+  return sprache ? { t: tFuer(sprache), locale: localeFuer(sprache) } : { ...DEUTSCH, t: tFuer() }
+}
+
+// Datum formatieren (due_date kommt als YYYY-MM-DD). Ohne Datum steht
+// der Hinweis — seit sql/modul/16 ist die Fälligkeit freiwillig.
+function formatDatum(dateStr: string | null | undefined, { t: txt, locale }: Sprachkontext = DEUTSCH): string {
+  if (!hatFaelligkeit(dateStr)) return txt('Ohne Fälligkeitsdatum').toLowerCase()
+  return new Date(`${dateStr.slice(0, 10)}T00:00:00`).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
+/** Setzt bereits fertiges HTML an `{0}`, `{1}` … eines übersetzten Satzes (`txt()` ohne Werte) */
+function htmlSatz(satz: string, ...html: string[]): string {
+  return escapeHtml(satz).replace(/\{(\d+)\}/g, (_, i) => html[Number(i)] ?? '')
 }
 
 export interface MailAttachment {
@@ -20,6 +47,8 @@ export interface MailAttachment {
 interface PortalMailParams {
   to: string
   empfaengerName: string
+  /** Sprache der Empfängerin */
+  sprache: Sprachkontext
   subject: string
   intro: string
   buttonLabel?: string
@@ -44,8 +73,8 @@ interface PortalMailParams {
   vertraulich?: boolean
 }
 
-const VERTRAULICH_HINWEIS =
-  'Diese Aufgabe ist vertraulich: Im Portal sehen sie nur die zuständige Person, wer sie erstellt hat und wer bei Notizen informiert wird. Bitte nicht weiterleiten.'
+const VERTRAULICH_HINWEIS = (txt: T) =>
+  txt('Diese Aufgabe ist vertraulich: Im Portal sehen sie nur die zuständige Person, wer sie erstellt hat und wer bei Notizen informiert wird. Bitte nicht weiterleiten.')
 
 // Versendet Benachrichtigungen für das Projekt-Mgt-Modul. Ohne
 // RESEND_API_KEY wird still übersprungen (der Workflow darf nicht
@@ -72,7 +101,7 @@ async function sendProjektMgtMail(params: PortalMailParams): Promise<boolean> {
   }
 }
 
-async function sendeUeberResend({ to, empfaengerName, subject: betreff, intro, buttonLabel, buttonPath, attachments, antwortAn, inhaltHtml, inhaltText: inhalt, fussHtml: fuss, vertraulich }: PortalMailParams): Promise<boolean> {
+async function sendeUeberResend({ to, empfaengerName, sprache: { t: txt }, subject: betreff, intro, buttonLabel, buttonPath, attachments, antwortAn, inhaltHtml, inhaltText: inhalt, fussHtml: fuss, vertraulich }: PortalMailParams): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) {
     // Ohne Key wird still übersprungen (der Workflow darf nicht an
@@ -82,12 +111,12 @@ async function sendeUeberResend({ to, empfaengerName, subject: betreff, intro, b
     return false
   }
 
-  const subject = vertraulich ? `[Vertraulich] ${betreff}` : betreff
+  const subject = vertraulich ? txt('[Vertraulich] {0}', betreff) : betreff
   const fussHtml = vertraulich
-    ? `<strong>${escapeHtml(VERTRAULICH_HINWEIS)}</strong>${fuss ? `<br/><br/>${fuss}` : ''}`
+    ? `<strong>${escapeHtml(VERTRAULICH_HINWEIS(txt))}</strong>${fuss ? `<br/><br/>${fuss}` : ''}`
     : fuss
   const inhaltText = vertraulich
-    ? `${inhalt ? `${inhalt}\n\n` : ''}${VERTRAULICH_HINWEIS}`
+    ? `${inhalt ? `${inhalt}\n\n` : ''}${VERTRAULICH_HINWEIS(txt)}`
     : inhalt
 
   const resend = new Resend(apiKey)
@@ -106,14 +135,14 @@ async function sendeUeberResend({ to, empfaengerName, subject: betreff, intro, b
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
     to,
     subject,
-    text: `Hallo ${empfaengerName},\n\n${intro}\n${inhaltText ? `\n${inhaltText}\n` : ''}${link && buttonLabel ? `\n${buttonLabel}: ${link}\n` : ''}\nFreundliche Grüsse\n${marke.absender}`,
+    text: `${txt('Hallo {0},', empfaengerName)}\n\n${intro}\n${inhaltText ? `\n${inhaltText}\n` : ''}${link && buttonLabel ? `\n${buttonLabel}: ${link}\n` : ''}\n${txt('Freundliche Grüsse')}\n${marke.absender}`,
     html: `
       <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;">
         <div style="background:#1a5276;padding:24px 32px;border-radius:8px 8px 0 0;">
           <h1 style="color:#fff;margin:0;font-size:18px;">${escapeHtml(marke.titel)}</h1>
         </div>
         <div style="background:#fff;padding:32px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px;">
-          <p style="color:#374151;font-size:15px;">Hallo <strong>${escapeHtml(empfaengerName)}</strong>,</p>
+          <p style="color:#374151;font-size:15px;">${htmlSatz(txt('Hallo {0},'), `<strong>${escapeHtml(empfaengerName)}</strong>`)}</p>
           <p style="color:#374151;font-size:15px;white-space:pre-line;">${escapeHtmlMitLinks(intro)}</p>
           ${inhaltHtml ?? ''}
           ${link && buttonLabel ? `
@@ -125,7 +154,7 @@ async function sendeUeberResend({ to, empfaengerName, subject: betreff, intro, b
           </div>` : ''}
           <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;" />
           ${fussHtml ? `<p style="color:#9ca3af;font-size:12px;margin:0 0 12px;">${fussHtml}</p>` : ''}
-          <p style="color:#9ca3af;font-size:13px;margin:0;">Freundliche Grüsse<br/>${escapeHtml(marke.absender)}</p>
+          <p style="color:#9ca3af;font-size:13px;margin:0;">${escapeHtml(txt('Freundliche Grüsse'))}<br/>${escapeHtml(marke.absender)}</p>
         </div>
       </div>`,
   })
@@ -139,28 +168,46 @@ async function sendeUeberResend({ to, empfaengerName, subject: betreff, intro, b
 
 // --- Task-Verantwortung ---
 
-interface TaskAssignedMailParams {
+/** Was jede Benachrichtigung über die Empfängerin wissen muss */
+interface Empfaengerin {
   to: string
   empfaengerName: string
+  /** Profil-ID — bestimmt die Sprache der Mail; ohne ID deutsch */
+  empfaengerId?: string | null
+  antwortAn?: string | null
+}
+
+/**
+ * Name der auslösenden Person. Fehlt er, steht ein deutscher
+ * Platzhalter da (`akteurVon` im Service: «Ein Teammitglied») — den
+ * übersetzt das Wörterbuch, echte Namen kennt es nicht.
+ */
+const wer = (txt: T, name: string) => txt(name)
+
+interface TaskAssignedMailParams extends Empfaengerin {
   taskTitel: string
   projektName: string
   dueDate: string | null
   zugewiesenVon: string
   taskPath: string
-  antwortAn?: string | null
   vertraulich?: boolean
 }
 
 // Neuer Verantwortlicher: Task wurde dir zugewiesen
-export function sendTaskAssignedMail({ to, empfaengerName, taskTitel, projektName, dueDate, zugewiesenVon, taskPath, antwortAn, vertraulich }: TaskAssignedMailParams): Promise<boolean> {
-  const frist = hatFaelligkeit(dueDate) ? `fällig ${formatDatum(dueDate)}` : formatDatum(dueDate)
-  const fristSatz = hatFaelligkeit(dueDate) ? `fällig am ${formatDatum(dueDate)}` : formatDatum(dueDate)
+export async function sendTaskAssignedMail({ to, empfaengerName, empfaengerId, taskTitel, projektName, dueDate, zugewiesenVon, taskPath, antwortAn, vertraulich }: TaskAssignedMailParams): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
+  const mitDatum = hatFaelligkeit(dueDate)
+  const datum = formatDatum(dueDate, sprache)
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Neue Aufgabe: ${taskTitel} (${frist})`,
-    intro: `${zugewiesenVon} hat dir im Projekt «${projektName}» eine Aufgabe zugewiesen: «${taskTitel}» — ${fristSatz}.`,
-    buttonLabel: 'Aufgabe öffnen',
+    sprache,
+    subject: mitDatum ? txt('Neue Aufgabe: {0} (fällig {1})', taskTitel, datum) : txt('Neue Aufgabe: {0} ({1})', taskTitel, datum),
+    intro: mitDatum
+      ? txt('{0} hat dir im Projekt «{1}» eine Aufgabe zugewiesen: «{2}» — fällig am {3}.', wer(txt, zugewiesenVon), projektName, taskTitel, datum)
+      : txt('{0} hat dir im Projekt «{1}» eine Aufgabe zugewiesen: «{2}» — {3}.', wer(txt, zugewiesenVon), projektName, taskTitel, datum),
+    buttonLabel: txt('Aufgabe öffnen'),
     buttonPath: taskPath,
     antwortAn,
     vertraulich,
@@ -168,25 +215,39 @@ export function sendTaskAssignedMail({ to, empfaengerName, taskTitel, projektNam
 }
 
 // Bisheriger Verantwortlicher: Verantwortung wurde entzogen
-export function sendTaskUnassignedMail({ to, empfaengerName, taskTitel, projektName, geaendertVon, antwortAn, vertraulich }: { to: string; empfaengerName: string; taskTitel: string; projektName: string; geaendertVon: string; antwortAn?: string | null; vertraulich?: boolean }): Promise<boolean> {
+export async function sendTaskUnassignedMail({ to, empfaengerName, empfaengerId, taskTitel, projektName, geaendertVon, antwortAn, vertraulich }: Empfaengerin & { taskTitel: string; projektName: string; geaendertVon: string; vertraulich?: boolean }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Aufgabe abgegeben: ${taskTitel}`,
-    intro: `${geaendertVon} hat die Verantwortung für die Aufgabe «${taskTitel}» im Projekt «${projektName}» neu vergeben. Du bist nicht mehr zuständig.`,
+    sprache,
+    subject: txt('Aufgabe abgegeben: {0}', taskTitel),
+    intro: txt('{0} hat die Verantwortung für die Aufgabe «{1}» im Projekt «{2}» neu vergeben. Du bist nicht mehr zuständig.', wer(txt, geaendertVon), taskTitel, projektName),
     antwortAn,
     vertraulich,
   })
 }
 
+/**
+ * Eine Zeile der Änderungs-Mail. Als Funktion, weil sie erst in der
+ * Sprache der Empfängerin entsteht — gebaut wird die Liste im Service,
+ * bevor feststeht, wer die Mail bekommt.
+ */
+export type Aenderung = (sprache: Sprachkontext) => string
+
 // Verantwortlicher: Titel, Fälligkeit oder Status wurden geändert
-export function sendTaskChangedMail({ to, empfaengerName, taskTitel, projektName, aenderungen, geaendertVon, taskPath, antwortAn, vertraulich }: { to: string; empfaengerName: string; taskTitel: string; projektName: string; aenderungen: string[]; geaendertVon: string; taskPath: string; antwortAn?: string | null; vertraulich?: boolean }): Promise<boolean> {
+export async function sendTaskChangedMail({ to, empfaengerName, empfaengerId, taskTitel, projektName, aenderungen, geaendertVon, taskPath, antwortAn, vertraulich }: Empfaengerin & { taskTitel: string; projektName: string; aenderungen: Aenderung[]; geaendertVon: string; taskPath: string; vertraulich?: boolean }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
+  const liste = aenderungen.map(a => `• ${a(sprache)}`).join('\n')
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Aufgabe geändert: ${taskTitel}`,
-    intro: `${geaendertVon} hat deine Aufgabe «${taskTitel}» im Projekt «${projektName}» geändert:\n${aenderungen.map(a => `• ${a}`).join('\n')}`,
-    buttonLabel: 'Aufgabe öffnen',
+    sprache,
+    subject: txt('Aufgabe geändert: {0}', taskTitel),
+    intro: `${txt('{0} hat deine Aufgabe «{1}» im Projekt «{2}» geändert:', wer(txt, geaendertVon), taskTitel, projektName)}\n${liste}`,
+    buttonLabel: txt('Aufgabe öffnen'),
     buttonPath: taskPath,
     antwortAn,
     vertraulich,
@@ -194,13 +255,16 @@ export function sendTaskChangedMail({ to, empfaengerName, taskTitel, projektName
 }
 
 // Ersteller + Zuständige(r): Aufgabe wurde geschlossen und archiviert
-export function sendTaskClosedMail({ to, empfaengerName, taskTitel, projektName, geschlossenVon, taskPath, antwortAn, vertraulich }: { to: string; empfaengerName: string; taskTitel: string; projektName: string; geschlossenVon: string; taskPath: string; antwortAn?: string | null; vertraulich?: boolean }): Promise<boolean> {
+export async function sendTaskClosedMail({ to, empfaengerName, empfaengerId, taskTitel, projektName, geschlossenVon, taskPath, antwortAn, vertraulich }: Empfaengerin & { taskTitel: string; projektName: string; geschlossenVon: string; taskPath: string; vertraulich?: boolean }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Aufgabe geschlossen: ${taskTitel}`,
-    intro: `${geschlossenVon} hat die Aufgabe «${taskTitel}» im Projekt «${projektName}» geschlossen und archiviert.`,
-    buttonLabel: 'Aufgabe öffnen',
+    sprache,
+    subject: txt('Aufgabe geschlossen: {0}', taskTitel),
+    intro: txt('{0} hat die Aufgabe «{1}» im Projekt «{2}» geschlossen und archiviert.', wer(txt, geschlossenVon), taskTitel, projektName),
+    buttonLabel: txt('Aufgabe öffnen'),
     buttonPath: taskPath,
     antwortAn,
     vertraulich,
@@ -211,16 +275,20 @@ export function sendTaskClosedMail({ to, empfaengerName, taskTitel, projektName,
 // Ist die Notiz eine Schlussnotiz, meldet dieselbe Mail zugleich den
 // Abschluss — sonst bekämen Ersteller und Zuständige(r) zwei Mails,
 // die dasselbe erzählen.
-export function sendTaskNoteMail({ to, empfaengerName, taskTitel, projektName, notizText, autor, taskPath, attachments, antwortAn, abschluss, vertraulich }: { to: string; empfaengerName: string; taskTitel: string; projektName: string; notizText: string; autor: string; taskPath: string; attachments?: MailAttachment[]; antwortAn?: string | null; abschluss?: boolean; vertraulich?: boolean }): Promise<boolean> {
-  const anhang = attachments && attachments.length > 0 ? `\n\nDatei im Anhang: ${attachments.map(a => a.filename).join(', ')}` : ''
+export async function sendTaskNoteMail({ to, empfaengerName, empfaengerId, taskTitel, projektName, notizText, autor, taskPath, attachments, antwortAn, abschluss, vertraulich }: Empfaengerin & { taskTitel: string; projektName: string; notizText: string; autor: string; taskPath: string; attachments?: MailAttachment[]; abschluss?: boolean; vertraulich?: boolean }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
+  const dateien = (attachments ?? []).map(a => a.filename).join(', ')
+  const anhang = dateien ? `\n\n${txt('Datei im Anhang: {0}', dateien)}` : ''
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: abschluss ? `Aufgabe geschlossen: ${taskTitel}` : `Neue Notiz: ${taskTitel}`,
+    sprache,
+    subject: abschluss ? txt('Aufgabe geschlossen: {0}', taskTitel) : txt('Neue Notiz: {0}', taskTitel),
     intro: abschluss
-      ? `${autor} hat die Aufgabe «${taskTitel}» im Projekt «${projektName}» mit einer Schlussnotiz geschlossen und archiviert:\n\n«${notizText}»${anhang}`
-      : `${autor} hat der Aufgabe «${taskTitel}» im Projekt «${projektName}» eine Notiz angefügt:\n\n«${notizText}»${anhang}`,
-    buttonLabel: 'Aufgabe öffnen',
+      ? `${txt('{0} hat die Aufgabe «{1}» im Projekt «{2}» mit einer Schlussnotiz geschlossen und archiviert:', wer(txt, autor), taskTitel, projektName)}\n\n${txt('«{0}»', notizText)}${anhang}`
+      : `${txt('{0} hat der Aufgabe «{1}» im Projekt «{2}» eine Notiz angefügt:', wer(txt, autor), taskTitel, projektName)}\n\n${txt('«{0}»', notizText)}${anhang}`,
+    buttonLabel: txt('Aufgabe öffnen'),
     buttonPath: taskPath,
     attachments,
     antwortAn,
@@ -230,24 +298,30 @@ export function sendTaskNoteMail({ to, empfaengerName, taskTitel, projektName, n
 
 // --- Projektmitgliedschaft ---
 
-export function sendMemberAddedMail({ to, empfaengerName, projektName, geaendertVon, projektPath, antwortAn }: { to: string; empfaengerName: string; projektName: string; geaendertVon: string; projektPath: string; antwortAn?: string | null }): Promise<boolean> {
+export async function sendMemberAddedMail({ to, empfaengerName, empfaengerId, projektName, geaendertVon, projektPath, antwortAn }: Empfaengerin & { projektName: string; geaendertVon: string; projektPath: string }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Projekt «${projektName}»: du bist jetzt Mitglied`,
-    intro: `${geaendertVon} hat dich dem Projekt «${projektName}» als Mitglied zugefügt. Du kannst jetzt Tasks sehen, anlegen und zugewiesen bekommen.`,
-    buttonLabel: 'Projekt öffnen',
+    sprache,
+    subject: txt('Projekt «{0}»: du bist jetzt Mitglied', projektName),
+    intro: txt('{0} hat dich dem Projekt «{1}» als Mitglied zugefügt. Du kannst jetzt Tasks sehen, anlegen und zugewiesen bekommen.', wer(txt, geaendertVon), projektName),
+    buttonLabel: txt('Projekt öffnen'),
     buttonPath: projektPath,
     antwortAn,
   })
 }
 
-export function sendMemberRemovedMail({ to, empfaengerName, projektName, geaendertVon, antwortAn }: { to: string; empfaengerName: string; projektName: string; geaendertVon: string; antwortAn?: string | null }): Promise<boolean> {
+export async function sendMemberRemovedMail({ to, empfaengerName, empfaengerId, projektName, geaendertVon, antwortAn }: Empfaengerin & { projektName: string; geaendertVon: string }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Projekt «${projektName}»: Mitgliedschaft beendet`,
-    intro: `${geaendertVon} hat dich aus dem Projekt «${projektName}» entfernt. Du hast keinen Zugriff mehr auf dessen Tasks.`,
+    sprache,
+    subject: txt('Projekt «{0}»: Mitgliedschaft beendet', projektName),
+    intro: txt('{0} hat dich aus dem Projekt «{1}» entfernt. Du hast keinen Zugriff mehr auf dessen Tasks.', wer(txt, geaendertVon), projektName),
     antwortAn,
   })
 }
@@ -268,28 +342,29 @@ export interface TagesmailTask {
 /** Mehr Zeilen machen die Mail unlesbar — der Rest steht im Portal */
 const TAGESMAIL_MAX_WEITERE = 100
 
-const WOCHENTAG_KURZ = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa']
-
-function datumMitTag(iso: string | null): string {
-  if (!hatFaelligkeit(iso)) return OHNE_FAELLIGKEIT
-  const [j, m, d] = iso.slice(0, 10).split('-')
-  const tag = WOCHENTAG_KURZ[new Date(`${iso.slice(0, 10)}T12:00:00Z`).getUTCDay()]
-  return `${tag} ${d}.${m}.${j}`
+function datumMitTag(iso: string | null, { t: txt, locale }: Sprachkontext): string {
+  if (!hatFaelligkeit(iso)) return txt('Ohne Fälligkeitsdatum')
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`)
+  // «Mo 07.12.2026» bzw. «Mon 07.12.2026»: Wochentag ohne Punkt
+  const tag = d.toLocaleDateString(locale, { weekday: 'short', timeZone: 'UTC' }).replace(/\.$/, '')
+  const datum = d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
+  return `${tag} ${datum}`
 }
 
-function tagesmailTabelle(tasks: TagesmailTask[], stichtag: string, basis: string): string {
-  const zeilen = tasks.map(t => {
-    const ueberfaellig = istUeberfaelligAm(t.due_date, stichtag)
-    const heute = t.due_date === stichtag
+function tagesmailTabelle(tasks: TagesmailTask[], stichtag: string, basis: string, sprache: Sprachkontext): string {
+  const { t: txt } = sprache
+  const zeilen = tasks.map(task => {
+    const ueberfaellig = istUeberfaelligAm(task.due_date, stichtag)
+    const heute = task.due_date === stichtag
     const datumFarbe = ueberfaellig ? '#b91c1c' : heute ? '#b45309' : '#374151'
-    const vermerk = ueberfaellig ? ' · überfällig' : heute ? ' · heute' : ''
-    const projekt = t.firmaName ? `${t.projektName} · ${t.firmaName}` : t.projektName
-    const link = `${basis}/${t.project_id}?task=${t.id}`
+    const vermerk = ueberfaellig ? ` · ${txt('überfällig')}` : heute ? ` · ${txt('heute')}` : ''
+    const projekt = task.firmaName ? `${task.projektName} · ${task.firmaName}` : task.projektName
+    const link = `${basis}/${task.project_id}?task=${task.id}`
     return `
       <tr>
-        <td style="padding:8px 10px 8px 0;border-bottom:1px solid #f3f4f6;white-space:nowrap;vertical-align:top;color:${datumFarbe};font-size:13px;${ueberfaellig || heute ? 'font-weight:bold;' : ''}">${escapeHtml(datumMitTag(t.due_date))}${vermerk}</td>
+        <td style="padding:8px 10px 8px 0;border-bottom:1px solid #f3f4f6;white-space:nowrap;vertical-align:top;color:${datumFarbe};font-size:13px;${ueberfaellig || heute ? 'font-weight:bold;' : ''}">${escapeHtml(datumMitTag(task.due_date, sprache))}${escapeHtml(vermerk)}</td>
         <td style="padding:8px 0;border-bottom:1px solid #f3f4f6;vertical-align:top;font-size:14px;">
-          <a href="${link}" style="color:#1a5276;text-decoration:none;font-weight:bold;">${t.istUnterTask ? '↳ ' : ''}${escapeHtml(t.titel)}</a>
+          <a href="${link}" style="color:#1a5276;text-decoration:none;font-weight:bold;">${task.istUnterTask ? '↳ ' : ''}${escapeHtml(task.titel)}</a>
           <div style="color:#6b7280;font-size:12px;margin-top:2px;">${escapeHtml(projekt)}</div>
         </td>
       </tr>`
@@ -297,10 +372,11 @@ function tagesmailTabelle(tasks: TagesmailTask[], stichtag: string, basis: strin
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:0 0 8px;">${zeilen}</table>`
 }
 
-function tagesmailText(tasks: TagesmailTask[], stichtag: string): string {
-  return tasks.map(t => {
-    const vermerk = istUeberfaelligAm(t.due_date, stichtag) ? ' (überfällig)' : t.due_date === stichtag ? ' (heute)' : ''
-    return `• ${datumMitTag(t.due_date)}${vermerk} — ${t.titel} [${t.projektName}]`
+function tagesmailText(tasks: TagesmailTask[], stichtag: string, sprache: Sprachkontext): string {
+  const { t: txt } = sprache
+  return tasks.map(task => {
+    const vermerk = istUeberfaelligAm(task.due_date, stichtag) ? ` (${txt('überfällig')})` : task.due_date === stichtag ? ` (${txt('heute')})` : ''
+    return `• ${datumMitTag(task.due_date, sprache)}${vermerk} — ${task.titel} [${task.projektName}]`
   }).join('\n')
 }
 
@@ -308,9 +384,11 @@ function tagesmailText(tasks: TagesmailTask[], stichtag: string): string {
 // fälligen. Aufgaben ohne Fälligkeitsdatum gelten als fällig und
 // stehen als eigene Gruppe direkt darunter — nicht unter «weitere»,
 // wo sie hinter allen Terminen verschwänden.
-export function sendTagesmail({ to, empfaengerName, stichtag, grenze, arbeitstage, baldFaellig, ohneDatum = [], weitere }: {
+export async function sendTagesmail({ to, empfaengerName, empfaengerId, stichtag, grenze, arbeitstage, baldFaellig, ohneDatum = [], weitere }: {
   to: string
   empfaengerName: string
+  /** Profil-ID — bestimmt die Sprache der Mail */
+  empfaengerId?: string | null
   stichtag: string
   grenze: string
   arbeitstage: number
@@ -318,58 +396,73 @@ export function sendTagesmail({ to, empfaengerName, stichtag, grenze, arbeitstag
   ohneDatum?: TagesmailTask[]
   weitere: TagesmailTask[]
 }): Promise<boolean> {
+  const sprache = await sprachkontext(empfaengerId)
+  const { t: txt } = sprache
   const { appUrl, basisPfad } = hostLesen()
   const basis = `${appUrl}${basisPfad}`
   const total = baldFaellig.length + ohneDatum.length + weitere.length
-  const ueberfaellig = baldFaellig.filter(t => istUeberfaelligAm(t.due_date, stichtag)).length
+  const ueberfaellig = baldFaellig.filter(task => istUeberfaelligAm(task.due_date, stichtag)).length
   const gezeigt = weitere.slice(0, TAGESMAIL_MAX_WEITERE)
   const rest = weitere.length - gezeigt.length
 
   const h2 = (text: string) =>
     `<h2 style="color:#1a5276;font-size:15px;margin:24px 0 6px;">${escapeHtml(text)}</h2>`
-  const titelBald = `Überfällig und fällig in den nächsten ${arbeitstage} Arbeitstagen (bis ${datumMitTag(grenze)})`
-  const titelWeitere = baldFaellig.length + ohneDatum.length > 0 ? 'Weitere offene Aufgaben' : 'Deine offenen Aufgaben'
+  const titelBald = txt('Überfällig und fällig in den nächsten {0} Arbeitstagen (bis {1})', arbeitstage, datumMitTag(grenze, sprache))
+  const titelWeitere = baldFaellig.length + ohneDatum.length > 0 ? txt('Weitere offene Aufgaben') : txt('Deine offenen Aufgaben')
+  const titelOhne = txt('Ohne Fälligkeitsdatum')
+  const nichts = txt('Nichts fällig in diesem Zeitraum.')
+  const restSatz = txt('… und {0} weitere im Portal.', rest)
 
   const inhaltHtml = [
     h2(`${titelBald} — ${baldFaellig.length}`),
     baldFaellig.length > 0
-      ? tagesmailTabelle(baldFaellig, stichtag, basis)
-      : '<p style="color:#6b7280;font-size:14px;margin:0;">Nichts fällig in diesem Zeitraum.</p>',
-    ohneDatum.length > 0 ? h2(`${OHNE_FAELLIGKEIT} — ${ohneDatum.length}`) : '',
-    ohneDatum.length > 0 ? tagesmailTabelle(ohneDatum, stichtag, basis) : '',
+      ? tagesmailTabelle(baldFaellig, stichtag, basis, sprache)
+      : `<p style="color:#6b7280;font-size:14px;margin:0;">${escapeHtml(nichts)}</p>`,
+    ohneDatum.length > 0 ? h2(`${titelOhne} — ${ohneDatum.length}`) : '',
+    ohneDatum.length > 0 ? tagesmailTabelle(ohneDatum, stichtag, basis, sprache) : '',
     weitere.length > 0 ? h2(`${titelWeitere} — ${weitere.length}`) : '',
-    weitere.length > 0 ? tagesmailTabelle(gezeigt, stichtag, basis) : '',
-    rest > 0 ? `<p style="color:#6b7280;font-size:13px;margin:4px 0 0;">… und ${rest} weitere im Portal.</p>` : '',
+    weitere.length > 0 ? tagesmailTabelle(gezeigt, stichtag, basis, sprache) : '',
+    rest > 0 ? `<p style="color:#6b7280;font-size:13px;margin:4px 0 0;">${escapeHtml(restSatz)}</p>` : '',
   ].join('')
 
   const inhaltText = [
     `${titelBald}:`,
-    baldFaellig.length > 0 ? tagesmailText(baldFaellig, stichtag) : 'Nichts fällig in diesem Zeitraum.',
-    ...(ohneDatum.length > 0 ? ['', `${OHNE_FAELLIGKEIT}:`, tagesmailText(ohneDatum, stichtag)] : []),
-    ...(weitere.length > 0 ? ['', `${titelWeitere}:`, tagesmailText(gezeigt, stichtag)] : []),
-    ...(rest > 0 ? [`… und ${rest} weitere im Portal.`] : []),
+    baldFaellig.length > 0 ? tagesmailText(baldFaellig, stichtag, sprache) : nichts,
+    ...(ohneDatum.length > 0 ? ['', `${titelOhne}:`, tagesmailText(ohneDatum, stichtag, sprache)] : []),
+    ...(weitere.length > 0 ? ['', `${titelWeitere}:`, tagesmailText(gezeigt, stichtag, sprache)] : []),
+    ...(rest > 0 ? [restSatz] : []),
   ].join('\n')
 
   const bald = baldFaellig.length - ueberfaellig
   const zusammenfassung = [
-    ueberfaellig > 0 ? `${ueberfaellig} überfällig` : '',
-    bald > 0 ? `${bald} bald fällig` : '',
-    ohneDatum.length > 0 ? `${ohneDatum.length} ohne Datum` : '',
-    `${total} offen`,
+    ueberfaellig > 0 ? txt('{0} überfällig', ueberfaellig) : '',
+    bald > 0 ? txt('{0} bald fällig', bald) : '',
+    ohneDatum.length > 0 ? txt('{0} ohne Datum', ohneDatum.length) : '',
+    txt('{0} offen', total),
   ].filter(Boolean).join(', ')
+
+  const intro = total === 1
+    ? txt('Du hast eine offene Aufgabe.')
+    : ueberfaellig === 0
+      ? txt('Du hast {0} offene Aufgaben.', total)
+      : ueberfaellig === 1
+        ? txt('Du hast {0} offene Aufgaben, eine davon ist überfällig.', total)
+        : txt('Du hast {0} offene Aufgaben, {1} davon sind überfällig.', total, ueberfaellig)
 
   return sendProjektMgtMail({
     to,
     empfaengerName,
-    subject: `Deine Aufgaben am ${datumMitTag(stichtag)}: ${zusammenfassung}`,
-    intro: total === 1
-      ? 'Du hast eine offene Aufgabe.'
-      : `Du hast ${total} offene Aufgaben${ueberfaellig > 0 ? `, ${ueberfaellig === 1 ? 'eine davon ist' : `${ueberfaellig} davon sind`} überfällig` : ''}.`,
+    sprache,
+    subject: txt('Deine Aufgaben am {0}: {1}', datumMitTag(stichtag, sprache), zusammenfassung),
+    intro,
     inhaltHtml,
     inhaltText,
-    buttonLabel: 'Fällige Aufgaben öffnen',
+    buttonLabel: txt('Fällige Aufgaben öffnen'),
     buttonPath: `${basisPfad}?tab=faellig&meine=1`,
-    fussHtml: `Du bekommst diese Mail an jedem Arbeitstag, weil du sie im <a href="${basis}" style="color:#9ca3af;">Projekt-Mgt</a> abonniert hast. Abbestellen: dort das Häkchen «Tägliche Mail» entfernen.`,
+    fussHtml: htmlSatz(
+      txt('Du bekommst diese Mail an jedem Arbeitstag, weil du sie im {0} abonniert hast. Abbestellen: dort das Häkchen «Tägliche Mail» entfernen.'),
+      `<a href="${basis}" style="color:#9ca3af;">${escapeHtml(txt('Projekt-Mgt'))}</a>`,
+    ),
   })
 }
 

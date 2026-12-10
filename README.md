@@ -107,7 +107,24 @@ Der Cast ist Absicht und steht genau an dieser einen Stelle: TypeScript kann die
 
 Die Oberfläche liest das Wörterbuch nur aus der Prop, nicht aus `texte` im Host-Adapter: Client-Komponenten kennen die serverseitige Konfiguration nicht. Welche Texte einer App fehlen oder überzählig sind, zeigt `npm run texte-pruefen -- <pfad-zum-woerterbuch.ts>`.
 
-Nicht übersetzt werden Inhalte (Titel, Notizen, Projekt-, Ordner- und Tag-Namen), die Fehlermeldungen der Routen und die Mails. Datumsangaben stehen als `dd.MM.yyyy`.
+**Mails und Fehlermeldungen (seit v1.30.0).** Dasselbe Wörterbuch gilt auf dem Server, wenn die App es im Host-Adapter anmeldet:
+
+```ts
+projektMgtKonfigurieren({
+  …,
+  texteFuer: sprache => woerterbuch(sprache),   // undefined = Deutsch
+  sprachen: profileIds => sprachenVon(profileIds), // Map Profil-ID → 'de' | 'en' …
+  anfrageSprache: async () => spracheDerAnfrage(),
+})
+```
+
+- **Mails** gehen in der Sprache der *Empfängerin* (`sprachen`), nicht der Person, die sie auslöst. Fehlt ihre ID in der Antwort oder wirft die Funktion, geht die Mail deutsch. Datumsangaben folgen der Region `<sprache>-CH`.
+- **Fehlermeldungen der Routen** gehen in der Sprache der *fragenden* Person (`anfrageSprache`, nur im Fehlerfall gefragt). `Result.error` bleibt der fertige deutsche Text — so liest ihn der MCP-Server; `Result.schluessel` und `Result.werte` sind der Schlüssel fürs Wörterbuch. `antwort()` ist dafür seit v1.30.0 asynchron (`return antwort(…)` in einer Route bleibt gleich).
+- Eine App ohne diese Einträge bleibt wie bisher: deutsch, oder bei ihrem einen Wörterbuch `texte`.
+
+`npm run texte-pruefen` liest seit v1.30.0 alle Dateien unter `src/` (`txt(…)`, `fail(…)`, `fehlerAntwort(…)`) und prüft Oberfläche, Mails und Fehlermeldungen in einem Zug.
+
+Nicht übersetzt werden Inhalte (Titel, Notizen, Projekt-, Ordner- und Tag-Namen), Meldungen, die Trigger der Datenbank formulieren und die der Service durchreicht, das Protokoll des Screenings und alles, was der MCP-Server zurückgibt.
 
 ## Eigene Tasks
 

@@ -171,4 +171,12 @@ export function alsProjektMgtClient(client: unknown): Db {
 
 export type Result<T> =
   | { ok: true; data: T }
-  | { ok: false; status: number; error: string }
+  | {
+      ok: false
+      status: number
+      /** Fertiger deutscher Text — so lesen ihn MCP und Protokolle */
+      error: string
+      /** Der Text mit Platzhaltern `{0}` …, als Schlüssel fürs Wörterbuch (seit v1.30.0) */
+      schluessel?: string
+      werte?: (string | number)[]
+    }

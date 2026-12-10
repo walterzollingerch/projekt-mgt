@@ -1,6 +1,7 @@
 import type { Db, Result } from '../typen'
 import { istTagFarbe, type TagFarbe } from './tags'
 import { hostLesen } from '../host'
+import { machT } from '../texte'
 import { hatFaelligkeit } from './faelligkeit'
 import {
   sendTaskAssignedMail,
@@ -11,6 +12,7 @@ import {
   sendMemberAddedMail,
   sendMemberRemovedMail,
   formatDatum,
+  type Aenderung,
   type MailAttachment,
 } from '../mail/taskMail'
 
@@ -31,8 +33,15 @@ import {
 // (MCP-Werkzeuge, API-Routen) unverändert bleiben.
 export type { Db, Result }
 
-const fail = (status: number, error: string): { ok: false; status: number; error: string } =>
-  ({ ok: false, status, error })
+// Fehler mit deutschem Text als Schlüssel; `antwort()` übersetzt ihn
+// für die Route in die Sprache der fragenden Person. Werte, die im
+// Satz stehen (Namen), kommen als `{0}` … dazu.
+const deutsch = machT()
+/** Markiert einen deutschen Text als Schlüssel fürs Wörterbuch, ohne ihn zu ändern */
+const txt = (s: string) => s
+type Fehler = { ok: false; status: number; error: string; schluessel: string; werte: (string | number)[] }
+const fail = (status: number, schluessel: string, ...werte: (string | number)[]): Fehler =>
+  ({ ok: false, status, error: deutsch(schluessel, ...werte), schluessel, werte })
 const done = <T>(data: T): { ok: true; data: T } => ({ ok: true, data })
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -50,8 +59,8 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 export type Wiederholung = 'woechentlich' | 'monatlich' | 'jaehrlich'
 
-const OHNE_DATUM_KEINE_WIEDERHOLUNG =
-  'Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum — daraus wird der nächste Termin berechnet.'
+const OHNE_DATUM_KEINE_WIEDERHOLUNG = txt(
+  'Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum — daraus wird der nächste Termin berechnet.')
 
 // Eingabe des Fertigstellungsdatums lesen: ein ISO-Tag, `null` für
 // «ohne Datum» (auch leer oder nicht angegeben) oder `undefined`
@@ -165,12 +174,13 @@ export async function createProject(supabase: Db, userId: string, input: CreateP
     if (empfaengerIds.length > 0) {
       const [{ data: empfaenger }, akteur] = await Promise.all([
         supabase.from('mitarbeiter_verzeichnis').select('id, full_name, email').in('id', empfaengerIds),
-        akteurVon(supabase, userId, 'Ein Projektverwalter'),
+        akteurVon(supabase, userId, txt('Ein Projektverwalter')),
       ])
       await Promise.allSettled((empfaenger ?? []).map(p =>
         sendMemberAddedMail({
           to: p.email,
           empfaengerName: p.full_name,
+          empfaengerId: p.id,
           projektName: project.name,
           geaendertVon: akteur.name,
           antwortAn: akteur.email,
@@ -258,8 +268,8 @@ export async function addProjectMember(supabase: Db, userId: string, projectId: 
 
   if (error || !member) {
     const msg = error?.code === '23505'
-      ? 'Person ist bereits Projektmitglied.'
-      : 'Mitglied konnte nicht zugefügt werden.'
+      ? txt('Person ist bereits Projektmitglied.')
+      : txt('Mitglied konnte nicht zugefügt werden.')
     return fail(400, msg)
   }
 
@@ -270,11 +280,12 @@ export async function addProjectMember(supabase: Db, userId: string, projectId: 
   if (member.profile && member.profile.id !== userId) {
     const [{ data: project }, akteur] = await Promise.all([
       supabase.from('projects').select('name').eq('id', projectId).single(),
-      akteurVon(supabase, userId, 'Ein Projektverwalter'),
+      akteurVon(supabase, userId, txt('Ein Projektverwalter')),
     ])
     await sendMemberAddedMail({
       to: member.profile.email,
       empfaengerName: member.profile.full_name,
+      empfaengerId: member.profile.id,
       projektName: project?.name ?? '',
       geaendertVon: akteur.name,
       antwortAn: akteur.email,
@@ -312,11 +323,12 @@ export async function removeProjectMember(supabase: Db, userId: string, projectI
   if (profile && profile.id !== userId) {
     const [{ data: project }, akteur] = await Promise.all([
       supabase.from('projects').select('name').eq('id', projectId).single(),
-      akteurVon(supabase, userId, 'Ein Projektverwalter'),
+      akteurVon(supabase, userId, txt('Ein Projektverwalter')),
     ])
     await sendMemberRemovedMail({
       to: profile.email,
       empfaengerName: profile.full_name,
+      empfaengerId: profile.id,
       projektName: project?.name ?? '',
       geaendertVon: akteur.name,
       antwortAn: akteur.email,
@@ -360,8 +372,8 @@ export async function createFolder(supabase: Db, userId: string, projectId: stri
 
   if (error || !folder) {
     const msg = error?.code === '23505'
-      ? 'Es gibt in diesem Projekt bereits einen Ordner mit diesem Namen.'
-      : 'Ordner konnte nicht angelegt werden.'
+      ? txt('Es gibt in diesem Projekt bereits einen Ordner mit diesem Namen.')
+      : txt('Ordner konnte nicht angelegt werden.')
     return fail(400, msg)
   }
   return done({ folder })
@@ -402,8 +414,8 @@ export async function updateFolder(supabase: Db, folderId: string, input: Update
 
   if (error || !folder) {
     const msg = error?.code === '23505'
-      ? 'Es gibt in diesem Projekt bereits einen Ordner mit diesem Namen.'
-      : 'Ordner konnte nicht gespeichert werden.'
+      ? txt('Es gibt in diesem Projekt bereits einen Ordner mit diesem Namen.')
+      : txt('Ordner konnte nicht gespeichert werden.')
     return fail(400, msg)
   }
   return done({ folder })
@@ -422,7 +434,7 @@ export async function deleteFolder(supabase: Db, folderId: string) {
     // Die Trigger-Meldung ist bereits deutsch formuliert
     const msg = error?.message.includes('offene Aufgabe')
       ? error.message.replace(/^.*?:\s*/, '')
-      : 'Ordner konnte nicht gelöscht werden.'
+      : txt('Ordner konnte nicht gelöscht werden.')
     return fail(400, msg)
   }
   return done({ success: true })
@@ -470,11 +482,12 @@ export async function createTag(supabase: Db, userId: string, companyId: string,
 
   if (error || !tag) {
     const msg = error?.code === '23505'
-      ? 'Es gibt in dieser Firma bereits einen Tag mit diesem Namen.'
+      ? txt('Es gibt in dieser Firma bereits einen Tag mit diesem Namen.')
       : error?.code === '42501'
-        ? 'Keine Berechtigung, Tags dieser Firma zu pflegen.'
-        : 'Tag konnte nicht angelegt werden.'
-    return fail(error?.code === '42501' ? 403 : 400, msg)
+        ? txt('Keine Berechtigung, Tags dieser Firma zu pflegen.')
+        : txt('Tag konnte nicht angelegt werden.')
+    const status = error?.code === '42501' ? 403 : 400
+    return fail(status, msg)
   }
   return done({ tag })
 }
@@ -511,8 +524,8 @@ export async function updateTag(supabase: Db, tagId: string, input: UpdateTagInp
 
   if (error || !tag) {
     const msg = error?.code === '23505'
-      ? 'Es gibt in dieser Firma bereits einen Tag mit diesem Namen.'
-      : 'Tag konnte nicht gespeichert werden.'
+      ? txt('Es gibt in dieser Firma bereits einen Tag mit diesem Namen.')
+      : txt('Tag konnte nicht gespeichert werden.')
     return fail(400, msg)
   }
   return done({ tag })
@@ -712,10 +725,10 @@ export async function createTask(
     // Trigger-Meldungen (Mitgliedschaft, Hierarchie) sind bereits
     // deutsch formuliert — direkt durchreichen
     const msg = error?.message.includes('Mitglied')
-      ? 'Der Zuständige muss zuerst dem Projekt als Mitglied zugefügt werden.'
+      ? txt('Der Zuständige muss zuerst dem Projekt als Mitglied zugefügt werden.')
       : error && /Unter-Task|Mutter-Task|Ordner/.test(error.message)
         ? error.message.replace(/^.*?:\s*/, '')
-        : 'Task konnte nicht angelegt werden.'
+        : txt('Task konnte nicht angelegt werden.')
     return fail(400, msg)
   }
 
@@ -731,10 +744,11 @@ export async function createTask(
   // Response eingefroren, nicht awaitete Promises laufen sonst nie.
   // Fehler fängt die Mail-Funktion intern ab.
   if (!optionen.ohneMail && task.assignee && task.assignee.id !== userId) {
-    const akteur = await akteurVon(supabase, userId, 'Ein Teammitglied')
+    const akteur = await akteurVon(supabase, userId, txt('Ein Teammitglied'))
     await sendTaskAssignedMail({
       to: task.assignee.email,
       empfaengerName: task.assignee.full_name,
+      empfaengerId: task.assignee.id,
       taskTitel: task.titel,
       projektName: task.project?.name ?? '',
       dueDate: task.due_date,
@@ -925,7 +939,9 @@ export async function updateTask(
       if (fehlende.length > 0) {
         const { data: namen } = await supabase.from('mitarbeiter_verzeichnis').select('full_name').in('id', fehlende)
         const liste = (namen ?? []).map(n => n.full_name).join(', ')
-        return fail(400, `Umhängen nicht möglich: ${liste} ${fehlende.length === 1 ? 'ist' : 'sind'} nicht Mitglied des Zielprojekts. Zuerst dort als Mitglied zufügen oder die Zuständigkeit ändern.`)
+        return fail(400, fehlende.length === 1
+          ? 'Umhängen nicht möglich: {0} ist nicht Mitglied des Zielprojekts. Zuerst dort als Mitglied zufügen oder die Zuständigkeit ändern.'
+          : 'Umhängen nicht möglich: {0} sind nicht Mitglied des Zielprojekts. Zuerst dort als Mitglied zufügen oder die Zuständigkeit ändern.', liste)
       }
     }
   }
@@ -961,10 +977,10 @@ export async function updateTask(
     // Urheberschaft und des Abschirmens) sind bereits deutsch
     // formuliert — direkt durchreichen
     const msg = error?.message.includes('Mitglied zugefügt') || error?.message.includes('Mitglied werden')
-      ? 'Der Zuständige muss zuerst dem Projekt als Mitglied zugefügt werden.'
+      ? txt('Der Zuständige muss zuerst dem Projekt als Mitglied zugefügt werden.')
       : error && /Unter-Task|Mutter-Task|Ordner|Beteiligte|erstellt hat/.test(error.message)
         ? error.message.replace(/^.*?:\s*/, '')
-        : 'Task konnte nicht gespeichert werden.'
+        : txt('Task konnte nicht gespeichert werden.')
     return fail(400, msg)
   }
 
@@ -1081,25 +1097,33 @@ export async function updateTask(
   }
 
   // Inhaltliche Änderungen für die Info-Mail an den Verantwortlichen
-  const aenderungen: string[] = []
-  if (payload.titel && payload.titel !== current.titel)
-    aenderungen.push(`Titel: «${current.titel}» → «${payload.titel}»`)
-  if ('due_date' in payload && payload.due_date !== current.due_date)
-    aenderungen.push(`Fälligkeit: ${formatDatum(current.due_date)} → ${formatDatum(payload.due_date)}`)
+  // — als Funktionen, die Zeile entsteht in der Sprache der Empfängerin
+  const aenderungen: Aenderung[] = []
+  if (payload.titel && payload.titel !== current.titel) {
+    const [alt, neu] = [current.titel, payload.titel]
+    aenderungen.push(({ t: txt }) => txt('Titel: «{0}» → «{1}»', alt, neu))
+  }
+  if ('due_date' in payload && payload.due_date !== current.due_date) {
+    const [alt, neu] = [current.due_date, payload.due_date as string | null]
+    aenderungen.push(sp => {
+      const txt = sp.t
+      return txt('Fälligkeit: {0} → {1}', formatDatum(alt, sp), formatDatum(neu, sp))
+    })
+  }
   if (payload.status === 'offen' && current.status !== 'offen')
-    aenderungen.push('Status: reaktiviert (offen)')
+    aenderungen.push(({ t: txt }) => txt('Status: reaktiviert (offen)'))
   if (zielProjekt)
-    aenderungen.push(`Projekt gewechselt — die Aufgabe liegt jetzt im Projekt «${projektName}»`)
+    aenderungen.push(({ t: txt }) => txt('Projekt gewechselt — die Aufgabe liegt jetzt im Projekt «{0}»', projektName))
   if (payload.vertraulich === true)
-    aenderungen.push('Vertraulich: nur noch für Beteiligte sichtbar')
+    aenderungen.push(({ t: txt }) => txt('Vertraulich: nur noch für Beteiligte sichtbar'))
   if (payload.vertraulich === false)
-    aenderungen.push('Nicht mehr vertraulich: für alle Projektmitglieder sichtbar')
+    aenderungen.push(({ t: txt }) => txt('Nicht mehr vertraulich: für alle Projektmitglieder sichtbar'))
 
   // Awaited — auf Vercel wird die Function nach der Response
   // eingefroren, nicht awaitete Promises laufen sonst nie. Fehler
   // fängt die Mail-Funktion intern ab.
   if (wurdeGeschlossen && !optionen.ohneMail) {
-    const akteur = await akteurVon(supabase, userId, 'Ein Teammitglied')
+    const akteur = await akteurVon(supabase, userId, txt('Ein Teammitglied'))
 
     // Nur Ersteller und Zuständige(r) werden informiert — wer selbst
     // schliesst, erhält keine Mail. Bei einer Schlussnotiz entfällt
@@ -1118,6 +1142,7 @@ export async function updateTask(
         sendTaskClosedMail({
           to: p.email,
           empfaengerName: p.full_name,
+          empfaengerId: p.id,
           taskTitel: task.titel,
           projektName,
           geschlossenVon: akteur.name,
@@ -1134,6 +1159,7 @@ export async function updateTask(
       await sendTaskAssignedMail({
         to: folgeTask.assignee.email,
         empfaengerName: folgeTask.assignee.full_name,
+        empfaengerId: folgeTask.assignee.id,
         taskTitel: folgeTask.titel,
         projektName,
         dueDate: folgeTask.due_date,
@@ -1146,7 +1172,7 @@ export async function updateTask(
   }
 
   if (!optionen.ohneMail && (assigneeChanged || aenderungen.length > 0)) {
-    const akteur = await akteurVon(supabase, userId, 'Ein Teammitglied')
+    const akteur = await akteurVon(supabase, userId, txt('Ein Teammitglied'))
     const oldAssignee = current.assignee as unknown as Empfaenger | null
 
     if (assigneeChanged) {
@@ -1155,6 +1181,7 @@ export async function updateTask(
         await sendTaskAssignedMail({
           to: task.assignee.email,
           empfaengerName: task.assignee.full_name,
+          empfaengerId: task.assignee.id,
           taskTitel: task.titel,
           projektName,
           dueDate: task.due_date,
@@ -1169,6 +1196,7 @@ export async function updateTask(
         await sendTaskUnassignedMail({
           to: oldAssignee.email,
           empfaengerName: oldAssignee.full_name,
+          empfaengerId: oldAssignee.id,
           taskTitel: task.titel,
           projektName,
           geaendertVon: akteur.name,
@@ -1181,6 +1209,7 @@ export async function updateTask(
       await sendTaskChangedMail({
         to: task.assignee.email,
         empfaengerName: task.assignee.full_name,
+        empfaengerId: task.assignee.id,
         taskTitel: current.titel,
         projektName,
         aenderungen,
@@ -1319,7 +1348,7 @@ export async function addTaskNote(
       .from('task_watchers')
       .select('profile:profiles!task_watchers_profile_id_fkey(id, full_name, email)')
       .eq('task_id', id),
-    akteurVon(supabase, userId, 'Ein Teammitglied'),
+    akteurVon(supabase, userId, txt('Ein Teammitglied')),
   ])
 
   // Der Verantwortliche und der Ersteller der Aufgabe werden bei jeder
@@ -1358,6 +1387,7 @@ export async function addTaskNote(
       sendTaskNoteMail({
         to: p.email,
         empfaengerName: p.full_name,
+        empfaengerId: p.id,
         taskTitel: task.titel,
         projektName: task.project?.name ?? '',
         notizText: note.text,

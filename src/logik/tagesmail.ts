@@ -196,6 +196,7 @@ export async function tagesmailVersenden(db: Db, optionen: TagesmailOptionen = {
     const ok = await sendTagesmail({
       to: person.email,
       empfaengerName: person.full_name,
+      empfaengerId: person.id,
       stichtag,
       grenze,
       arbeitstage: TAGESMAIL_ARBEITSTAGE,
