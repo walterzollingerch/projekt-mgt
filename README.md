@@ -227,6 +227,17 @@ npm run rechte-pruefen
 
 Es braucht nur Docker, baut aus `werkzeug/pruefung/00_host_attrappe.sql` und allen Dateien aus `sql/modul/` eine leere Datenbank im Container auf und spielt darin den Angriff Schritt für Schritt nach — jeder mit seinem erwarteten Ergebnis, dazu die Gegenproben, dass Zuweisen, Umhängen, Vererbung von «vertraulich», «Eigene Tasks» und der Service-Role-Weg weiter gehen. Wer an einer Policy oder einem Trigger auf `tasks` etwas ändert, lässt es laufen.
 
+## Angefangene Notiz geht nicht verloren (seit v1.31.0)
+
+Das Notizfeld hat eigene Knöpfe, der Task-Dialog unten sein «Speichern». Bis v1.30 ging Text im Notizfeld beim «Speichern» still verloren. Für die Nutzer:innen sah das aus wie «Notizen werden nicht gespeichert», obwohl die Datenbank jede Notiz annahm, die über «Anfügen» kam. Seither gilt:
+
+- **«Speichern»** fügt eine angefangene Notiz (Text oder gewählte Datei) zuerst an. Scheitert das, wird nichts gespeichert und der Dialog bleibt mit der Meldung offen.
+- **«Schliessen & archivieren»** macht aus einer angefangenen Notiz die Schlussnotiz (siehe unten).
+- **Schliessen ohne Speichern** (X, Escape, Klick daneben) fragt nach, bevor die Notiz verworfen wird.
+- **Eine Datei braucht keinen Text.** Der Server verlangt einen. Fehlt er, steht «Datei angefügt» da.
+
+Die Dialoge «Neuer Task» und «Task» speichern mit Enter in einem einzeiligen Feld, mit Strg/⌘ + Enter in einem mehrzeiligen (`komponenten/enterSpeichert.ts`). Im Notizfeld fügt Strg/⌘ + Enter die Notiz an.
+
 ## Schlussnotiz
 
 Die letzte Notiz einer Aufgabe erledigt sie meistens gleich mit. Im Notizfeld steht deshalb neben «Anfügen» ein zweiter Knopf **«Anfügen & schliessen»**: eine Aktion, ein Ergebnis — Notiz gespeichert, Aufgabe geschlossen und archiviert.

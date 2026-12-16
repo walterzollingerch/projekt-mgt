@@ -8,6 +8,9 @@ import Badge from './komponenten/Badge'
 import Modal from './komponenten/Modal'
 import TagChip from './komponenten/TagChip'
 import TextMitLinks from './komponenten/TextMitLinks'
+import LinksAusText from './komponenten/LinksAusText'
+import TagAuswahl from './komponenten/TagAuswahl'
+import { enterSpeichert } from './komponenten/enterSpeichert'
 import Input from './komponenten/Input'
 import { createClient } from './supabaseBrowser'
 import { formatDate } from '../hilfen'
@@ -547,7 +550,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     const eintraege = (id: string) => spaltenReihenfolge(proPerson.get(id) ?? [], vergleich)
     const spalten: { id: string; name: string; istIch: boolean; eintraege: ReturnType<typeof spaltenReihenfolge> }[] = []
     if (istMitglied || proPerson.has(userId)) {
-      spalten.push({ id: userId, name: txt('Ich'), istIch: true, eintraege: eintraege(userId) })
+      // Mit Namen statt nur «Ich»: auf einem geteilten Bildschirm oder
+      // in einer Besprechung weiss sonst niemand, wer gemeint ist
+      const eigenerName = namen.get(userId)
+      spalten.push({ id: userId, name: eigenerName ? txt('{0} (ich)', eigenerName) : txt('Ich'), istIch: true, eintraege: eintraege(userId) })
     }
     Array.from(namen.entries())
       // Während eine Karte gezogen wird, stehen auch die Mitglieder ohne
@@ -585,8 +591,24 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Wirksame Ansicht: im eigenen Projekt gibt es kein Personen-Board
   const sicht: Ansicht = istEigenesProjekt && ansicht === 'personen' ? 'ordner' : ansicht
 
+  const titelRef = useRef<HTMLInputElement>(null)
+
+  // Die API löst die zuständige Person über einen Join auf. Kommt sie
+  // dort nicht mit (in einer Gastgeber-App kann die Sicht auf Profile
+  // enger sein als die Mitgliederliste), stand bis zum Neuladen
+  // «Nicht zugewiesen» da. Dann aus den Projektmitgliedern ergänzen.
+  const mitZustaendigem = (task: TaskRow): TaskRow => {
+    if (!task.assignee_id || task.assignee) return task
+    const m = members.find(x => x.profile_id === task.assignee_id)?.profile
+    return m ? { ...task, assignee: m } : task
+  }
+
   // --- Task anlegen ---
-  const handleCreateTask = async () => {
+  // `weiter`: danach gleich den nächsten anlegen — das Fenster bleibt
+  // offen (beim Unter-Task mit demselben Mutter-Task, sonst im selben
+  // Ordner). Ohne `weiter` führt ein Unter-Task zurück zu seinem
+  // Mutter-Task, statt in der Liste zu landen.
+  const handleCreateTask = async (weiter = false) => {
     setError('')
     if (!taskForm.titel.trim()) {
       setError(txt('Der Titel ist ein Pflichtfeld.'))
@@ -622,10 +644,17 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setError(result.error || txt('Fehler beim Anlegen.'))
       return
     }
-    setTasks(prev => [...prev, { ...result.task, notes: [{ count: 0 }] }])
+    setTasks(prev => [...prev, { ...mitZustaendigem(result.task), notes: [{ count: 0 }] }])
+    if (weiter) {
+      setTaskForm({ ...emptyTaskForm, folder_id: subtaskParent ? '' : taskForm.folder_id })
+      titelRef.current?.focus()
+      return
+    }
+    const mutter = subtaskParent
     setTaskForm(emptyTaskForm)
     setSubtaskParent(null)
     setTaskModalOpen(false)
+    if (mutter) openDetail(tasks.find(t => t.id === mutter.id) ?? mutter)
   }
 
   // --- Task-Detail speichern / schliessen / reaktivieren ---
@@ -654,12 +683,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     }
     // Notiz-Zähler beibehalten — die API liefert ihn nicht mit
     setTasks(prev => {
-      const next = prev.map(t => (t.id === result.task.id ? { ...result.task, notes: t.notes } : t))
+      const next = prev.map(t => (t.id === result.task.id ? { ...mitZustaendigem(result.task), notes: t.notes } : t))
       // Wiederkehrender Task: beim Schliessen erstellt die API den
       // Folge-Task — direkt in die Liste aufnehmen
       return result.folgeTask ? [...next, { ...result.folgeTask, notes: [{ count: 0 }] }] : next
     })
-    setDetailTask(prev => (prev ? { ...result.task, notes: prev.notes } : result.task))
+    setDetailTask(prev => (prev ? { ...mitZustaendigem(result.task), notes: prev.notes } : mitZustaendigem(result.task)))
     return true
   }
 
@@ -674,6 +703,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setError(txt('Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum.'))
       return
     }
+    // Angefangene Notiz zuerst anfügen — scheitert das, bleibt das
+    // Fenster mit der Meldung offen und nichts ist halb gespeichert
+    if (notizAngefangen && !(await handleAddNote(false))) return
     const taskId = detailTask.id
     const zielProjekt = detailForm.project_id !== detailTask.project_id
       ? moveProjekte.find(p => p.id === detailForm.project_id) ?? null
@@ -733,6 +765,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   }
 
   const handleClose = async () => {
+    // Mit angefangener Notiz wird daraus die Schlussnotiz — wie
+    // «Anfügen & schliessen», eine Mail für beides
+    if (notizAngefangen) {
+      await handleAddNote(true)
+      return
+    }
     if (await patchTask({ action: 'schliessen' })) {
       setDetailTask(null)
       zurueckWennAusUebersicht()
@@ -760,8 +798,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // --- Notiz anfügen (optional mit Datei und zu informierender Person) ---
   // `mitAbschluss` macht daraus eine Schlussnotiz: der Server schliesst
   // den Task gleich mit und verschickt dafür nur eine Mail.
-  const handleAddNote = async (mitAbschluss = false) => {
-    if (!detailTask || !noteText.trim()) return
+  // Eine Datei darf auch ohne Text angefügt werden — der Server
+  // verlangt einen Text, also steht dann ein kurzer Hinweis da.
+  // Gibt zurück, ob die Notiz gespeichert ist (für «Speichern», das
+  // eine angefangene Notiz mitnimmt).
+  const handleAddNote = async (mitAbschluss = false): Promise<boolean> => {
+    if (!detailTask || (!noteText.trim() && !noteFile)) return false
+    const text = noteText.trim() || txt('Datei angefügt')
     setError('')
     setNoteSaving(mitAbschluss ? 'abschluss' : 'notiz')
 
@@ -773,9 +816,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         .from('task-attachments')
         .upload(path, noteFile)
       if (uploadError) {
-        setError(txt(txt('Datei konnte nicht hochgeladen werden.')))
+        setError(txt('Datei konnte nicht hochgeladen werden.'))
         setNoteSaving('')
-        return
+        return false
       }
       filePath = path
     }
@@ -784,7 +827,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        text: noteText,
+        text,
         file_path: filePath,
         file_name: noteFile?.name ?? null,
         inform_profile_id: informId || null,
@@ -822,9 +865,23 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         setDetailTask(null)
         zurueckWennAusUebersicht()
       }
+      return true
     } else {
       setError(result.error || txt('Notiz konnte nicht gespeichert werden.'))
+      return false
     }
+  }
+
+  // Angefangene Notiz (Text oder gewählte Datei), die noch nicht
+  // angefügt ist. Früher ging sie beim «Speichern» still verloren —
+  // wer Text ins Notizfeld schreibt, erwartet, dass er gespeichert wird.
+  const notizAngefangen = !!noteText.trim() || !!noteFile
+
+  // Detail-Fenster schliessen (X, Escape, Klick daneben): eine
+  // angefangene Notiz nicht kommentarlos wegwerfen
+  const detailSchliessen = () => {
+    if (notizAngefangen && !confirm(txt('Die Notiz ist noch nicht angefügt. Fenster trotzdem schliessen und die Notiz verwerfen?'))) return
+    setDetailTask(null)
   }
 
   // Anhang über eine kurzlebige signierte URL öffnen (privater Bucket)
@@ -1489,10 +1546,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500">
+          {/* Bei offenen Aufgaben mit Datum steht es rechts im Abzeichen */}
           {hatFaelligkeit(task.due_date) ? (
-            <span className={istUeberfaellig(task) ? 'text-red-600 font-semibold' : ''}>
-              {txt('Fällig:')} {formatDate(task.due_date)}
-            </span>
+            task.status === 'geschlossen' && <span>{txt('Fällig:')} {formatDate(task.due_date)}</span>
           ) : (
             <span className={`inline-flex items-center gap-1 ${task.status === 'offen' ? 'text-amber-700 font-medium' : ''}`}>
               <CalendarOff size={12} />{txt('Ohne Fälligkeitsdatum')}
@@ -1543,10 +1599,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         {task.status === 'geschlossen'
           ? <Badge variant="default"><Archive size={11} className="mr-1" />{txt('Archiviert')}</Badge>
           : istUeberfaellig(task)
-            ? <Badge variant="danger">{txt('Überfällig')}</Badge>
+            ? <Badge variant="danger" className="whitespace-nowrap">{txt('Überfällig · {0}', formatDate(task.due_date as string))}</Badge>
             : istOhneFaelligkeit(task)
               ? <Badge variant="warning" className="whitespace-nowrap">{txt('Fällig · ohne Datum')}</Badge>
-              : <Badge variant="info">{txt('Offen')}</Badge>}
+              // Statt «Offen» das Datum — offen ist hier ohnehin alles
+              : <Badge variant="info" className="whitespace-nowrap">{txt('bis {0}', formatDate(task.due_date as string))}</Badge>}
       </div>
     </div>
   )}
@@ -1567,7 +1624,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     const kinderAnderswo = kinder.filter(k => k.status === 'offen' && k.assignee_id !== task.assignee_id)
     const ordner = task.folder_id ? folders.find(f => f.id === task.folder_id) : null
     const ueberfaellig = istUeberfaellig(task)
-    const personVon = (t: TaskRow) => t.assignee_id === userId ? txt('Ich') : (t.assignee?.full_name ?? txt('Nicht zugewiesen'))
+    const personVon = (t: TaskRow) => t.assignee?.full_name ?? (t.assignee_id === userId ? txt('Ich') : txt('Nicht zugewiesen'))
     // Ziehen in die Spalte einer anderen Person wechselt die
     // Zuständigkeit. Wie die Listenzeile ein <div role="button">,
     // weil Firefox Schaltflächen nicht ziehen lässt.
@@ -2138,11 +2195,16 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         footer={
           <>
             <Button variant="ghost" onClick={() => setTaskModalOpen(false)}>{txt('Abbrechen')}</Button>
-            <Button onClick={handleCreateTask} loading={loading}>{txt('Task anlegen')}</Button>
+            {/* Mehrere am Stück erfassen, ohne jedes Mal zurück zum
+                Mutter-Task oder zur Liste */}
+            <Button variant="outline" onClick={() => handleCreateTask(true)} disabled={loading}>
+              {subtaskParent ? txt('Anlegen & weiterer Unter-Task') : txt('Anlegen & weiterer Task')}
+            </Button>
+            <Button onClick={() => handleCreateTask(false)} loading={loading}>{txt('Task anlegen')}</Button>
           </>
         }
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4" onKeyDown={enterSpeichert(() => handleCreateTask(false), loading)}>
           {error && <p className="text-sm text-red-600">{error}</p>}
           {subtaskParent && (
             <p className="text-sm text-gray-600 bg-[var(--pm-akzent-hell,#eaf2f8)] rounded-md px-3 py-2">
@@ -2153,6 +2215,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             </p>
           )}
           <Input
+            ref={titelRef}
+            autoFocus
             label={txt('Titel *')}
             className="text-base sm:text-sm"
             value={taskForm.titel}
@@ -2237,16 +2301,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {tags.length > 0 && (
             <div className="flex flex-col gap-1">
               <label className="text-sm font-medium text-gray-700">{txt('Tags')}</label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {tags.map(t => {
-                  const gewaehlt = taskForm.tag_ids.includes(t.id)
-                  return (
-                    <button key={t.id} type="button" onClick={() => toggleFormTag(t.id, 'neu')}>
-                      <TagChip name={t.name} farbe={t.farbe} aktiv={gewaehlt} size="sm" className={gewaehlt ? '' : TAG_CHIP_WAEHLBAR} />
-                    </button>
-                  )
-                })}
-              </div>
+              <TagAuswahl tags={tags} gewaehlt={taskForm.tag_ids} onUmschalten={id => toggleFormTag(id, 'neu')} txt={txt} />
               <p className="text-xs text-gray-500">{txt('Mehrfachauswahl möglich. Tags gelten für alle Projekte von {0}.', project.company?.name ?? txt('dieser Firma'))}</p>
             </div>
           )}
@@ -2266,7 +2321,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       {/* Task-Detail */}
       <Modal
         open={!!detailTask}
-        onClose={() => setDetailTask(null)}
+        onClose={detailSchliessen}
         title={detailTask?.status === 'geschlossen' ? txt('Task (archiviert)') : txt('Task')}
         size="xl"
         footer={
@@ -2303,7 +2358,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         }
       >
         {detailTask && (
-          <div className="flex flex-col gap-4">
+          <div
+            className="flex flex-col gap-4"
+            onKeyDown={detailTask.status === 'offen' ? enterSpeichert(handleSaveDetail, loading || noteSaving !== '') : undefined}
+          >
             {error && <p className="text-sm text-red-600">{error}</p>}
             {detailTask.vertraulich && (
               <p className="self-start inline-flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-1">
@@ -2343,6 +2401,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     rows={3}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                   />
+                  <LinksAusText text={detailForm.beschreibung} />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="flex flex-col gap-1">
@@ -2420,21 +2479,15 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 {tags.length > 0 && (
                   <div className="flex flex-col gap-1">
                     <label className="text-sm font-medium text-gray-700">{txt('Tags')}</label>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {tags.map(t => {
-                        const gewaehlt = !detailFirmenwechsel && detailForm.tag_ids.includes(t.id)
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            disabled={detailFirmenwechsel}
-                            onClick={() => toggleFormTag(t.id, 'detail')}
-                            className={detailFirmenwechsel ? 'cursor-not-allowed opacity-40' : ''}
-                          >
-                            <TagChip name={t.name} farbe={t.farbe} aktiv={gewaehlt} size="sm" className={gewaehlt ? '' : TAG_CHIP_WAEHLBAR} />
-                          </button>
-                        )
-                      })}
+                    {/* Beim Wechsel in eine andere Firma fallen die Tags weg */}
+                    <div className={detailFirmenwechsel ? 'opacity-40' : ''}>
+                      <TagAuswahl
+                        tags={tags}
+                        gewaehlt={detailFirmenwechsel ? [] : detailForm.tag_ids}
+                        onUmschalten={id => toggleFormTag(id, 'detail')}
+                        gesperrt={detailFirmenwechsel}
+                        txt={txt}
+                      />
                     </div>
                     {detailFirmenwechsel
                       ? detailZielProjekt?.company_name
@@ -2542,7 +2595,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                             ? <CheckCircle2 size={14} className="text-green-600" />
                             : istUeberfaellig(kind)
                               ? <Badge variant="danger">{txt('Überfällig')}</Badge>
-                              : <Badge variant="info">{txt('Offen')}</Badge>}
+                              : null}
                         </span>
                       </button>
                     ))}
@@ -2621,10 +2674,21 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   <textarea
                     value={noteText}
                     onChange={e => setNoteText(e.target.value)}
+                    // Strg/⌘ + Enter fügt an; Enter allein bleibt ein Zeilenumbruch
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && notizAngefangen && noteSaving === '') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        handleAddNote(false)
+                      }
+                    }}
                     rows={2}
                     placeholder={txt('Notiz hinzufügen …')}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                   />
+                  {notizAngefangen && detailTask.status === 'offen' && (
+                    <p className="text-xs text-gray-500">{txt('Wird auch mit «Speichern» angefügt.')}</p>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="inline-flex items-center gap-1.5 text-xs text-gray-600 border border-gray-300 rounded-md px-2.5 py-2.5 sm:py-1.5 cursor-pointer hover:bg-gray-50">
                       <Paperclip size={13} />
@@ -2677,7 +2741,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         size="sm"
                         onClick={() => handleAddNote(false)}
                         loading={noteSaving === 'notiz'}
-                        disabled={!noteText.trim() || noteSaving !== ''}
+                        disabled={!notizAngefangen || noteSaving !== ''}
                         className="w-full sm:w-auto py-2.5 sm:py-1.5"
                       >
                         {txt('Anfügen')}
@@ -2691,7 +2755,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                           size="sm"
                           onClick={() => handleAddNote(true)}
                           loading={noteSaving === 'abschluss'}
-                          disabled={!noteText.trim() || noteSaving !== '' || detailOffeneKinder > 0}
+                          disabled={!notizAngefangen || noteSaving !== '' || detailOffeneKinder > 0}
                           title={detailOffeneKinder > 0
                             ? txt('Erst möglich, wenn alle Unter-Tasks geschlossen sind ({0} offen)', detailOffeneKinder)
                             : txt('Notiz anfügen, alle Beteiligten informieren und die Aufgabe schliessen')}

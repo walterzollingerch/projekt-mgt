@@ -8,6 +8,8 @@ import Modal from './komponenten/Modal'
 import TagChip from './komponenten/TagChip'
 import TagModusSchalter from './komponenten/TagModusSchalter'
 import Input from './komponenten/Input'
+import TagAuswahl from './komponenten/TagAuswahl'
+import { enterSpeichert } from './komponenten/enterSpeichert'
 import { createClient } from './supabaseBrowser'
 import { formatDate } from '../hilfen'
 import { TAG_CHIP_WAEHLBAR, passtZuTags, tagsVonTask, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
@@ -956,11 +958,13 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
           </>
         }
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4" onKeyDown={enterSpeichert(handleCreateTask, taskLoading)}>
           {taskError && <p className="text-sm text-red-600">{taskError}</p>}
           <div className="flex flex-col gap-1">
             <label className="text-sm font-medium text-gray-700">{txt('Projekt *')}</label>
             <select
+              // Ist das Projekt schon gesetzt, steht der Cursor im Titel
+              autoFocus={!taskForm.project_id}
               value={taskForm.project_id}
               onChange={e => setTaskForm(f => ({ ...f, project_id: e.target.value, assignee_id: '', folder_id: '', tag_ids: [] }))}
               className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
@@ -977,6 +981,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             <p className="text-xs text-gray-500">{txt('Zur Auswahl stehen die aktiven Projekte, in denen du Mitglied bist.')}</p>
           </div>
           <Input
+            autoFocus={!!taskForm.project_id}
             label={txt('Titel *')}
             className="text-base sm:text-sm"
             value={taskForm.titel}
@@ -1062,23 +1067,15 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
           {projektTags.length > 0 && (
             <div className="flex flex-col gap-1">
               <label className="text-sm font-medium text-gray-700">{txt('Tags')}</label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {projektTags.map(t => {
-                  const gewaehlt = taskForm.tag_ids.includes(t.id)
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setTaskForm(f => ({
-                        ...f,
-                        tag_ids: f.tag_ids.includes(t.id) ? f.tag_ids.filter(id => id !== t.id) : [...f.tag_ids, t.id],
-                      }))}
-                    >
-                      <TagChip name={t.name} farbe={t.farbe} aktiv={gewaehlt} size="sm" className={gewaehlt ? '' : TAG_CHIP_WAEHLBAR} />
-                    </button>
-                  )
-                })}
-              </div>
+              <TagAuswahl
+                tags={projektTags}
+                gewaehlt={taskForm.tag_ids}
+                onUmschalten={id => setTaskForm(f => ({
+                  ...f,
+                  tag_ids: f.tag_ids.includes(id) ? f.tag_ids.filter(x => x !== id) : [...f.tag_ids, id],
+                }))}
+                txt={txt}
+              />
               <p className="text-xs text-gray-500">{txt('Mehrfachauswahl möglich.')}</p>
             </div>
           )}
