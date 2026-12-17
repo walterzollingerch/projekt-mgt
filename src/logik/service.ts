@@ -3,6 +3,7 @@ import { istTagFarbe, type TagFarbe } from './tags'
 import { hostLesen } from '../host'
 import { machT } from '../texte'
 import { hatFaelligkeit } from './faelligkeit'
+import { alsPosition, neuePositionen, MAX_GRUPPE } from './reihenfolge'
 import {
   sendTaskAssignedMail,
   sendTaskUnassignedMail,
@@ -773,6 +774,14 @@ export interface UpdateTaskInput {
   tag_ids?: unknown
   /** Nur bei Mutter-Tasks wirksam; die Unter-Tasks ziehen nach (DB-Trigger) */
   vertraulich?: unknown
+  /** Eigene Reihenfolge (sql/modul/17): die neue Position direkt,
+   *  null = nicht mehr eingeordnet. Für MCP und den Abgleich. */
+  position?: unknown
+  /** Eigene Reihenfolge, wie die Oberfläche sie schickt: die IDs der
+   *  ganzen Gruppe in der NEUEN Reihenfolge, diese Aufgabe
+   *  eingeschlossen. Der Server rechnet daraus die Positionen
+   *  (`neuePositionen`) — meist ändert sich nur diese eine Zeile. */
+  reihenfolge?: unknown
   action?: unknown
 }
 
@@ -810,6 +819,7 @@ export async function updateTask(
     folder_id?: string | null
     project_id?: string
     vertraulich?: boolean
+    position?: number | null
     status?: 'offen' | 'geschlossen'
     closed_at?: string | null
     closed_by?: string | null
@@ -879,6 +889,38 @@ export async function updateTask(
     payload.folder_id = null
   }
 
+  // Eigene Reihenfolge (sql/modul/17). Verschieben verschickt keine
+  // Mail und ändert keinen anderen Wert der Aufgabe.
+  if ('position' in input) {
+    if (input.position !== null && alsPosition(input.position) === null) return fail(400, 'Ungültige Position.')
+    payload.position = input.position as number | null
+  }
+  // Positionen der übrigen Aufgaben der Gruppe, falls sie neu
+  // durchnummeriert werden muss — geschrieben nach der Aufgabe selbst
+  let weiterePositionen = new Map<string, number>()
+  if (input.reihenfolge !== undefined && input.reihenfolge !== null) {
+    if (zielProjekt) return fail(400, 'Ungültige Reihenfolge.')
+    const liste = tagIdListe(input.reihenfolge)
+    if (!liste || !liste.includes(id) || liste.length > MAX_GRUPPE) return fail(400, 'Ungültige Reihenfolge.')
+    const { data: gruppe, error: gruppeFehler } = await supabase
+      .from('tasks')
+      .select('id, position, project_id, parent_task_id')
+      .in('id', liste)
+    if (gruppeFehler || !gruppe) return fail(400, 'Ungültige Reihenfolge.')
+    // Nur Geschwister zählen: dasselbe Projekt, derselbe Mutter-Task.
+    // Was die Person nicht sieht (vertraulich), fehlt in `gruppe` und
+    // bleibt, wo es ist.
+    const bekannt = new Map(gruppe.map(g => [g.id as string, g]))
+    const geschwister = liste.filter(x => {
+      const g = bekannt.get(x)
+      return !!g && g.project_id === current.project_id && (g.parent_task_id ?? null) === (current.parent_task_id ?? null)
+    })
+    if (!geschwister.includes(id)) return fail(400, 'Ungültige Reihenfolge.')
+    weiterePositionen = neuePositionen(geschwister.map(x => ({ id: x, position: bekannt.get(x)?.position as number | null })), id)
+    if (weiterePositionen.has(id)) payload.position = weiterePositionen.get(id) as number
+    weiterePositionen.delete(id)
+  }
+
   if (input.action === 'schliessen') {
     payload.status = 'geschlossen'
     payload.closed_at = new Date().toISOString()
@@ -900,7 +942,11 @@ export async function updateTask(
     tagIds = geprueft.data.map(t => t.id)
   }
 
-  if (Object.keys(payload).length === 0 && tagIds === null) return fail(400, 'Keine Änderungen.')
+  // Eine Reihenfolge, die schon so steht, ist keine Fehleingabe —
+  // die Aufgabe wurde an ihren alten Platz zurückgelegt
+  const nurReihenfolge = input.reihenfolge !== undefined && input.reihenfolge !== null
+  if (Object.keys(payload).length === 0 && tagIds === null && !nurReihenfolge && weiterePositionen.size === 0)
+    return fail(400, 'Keine Änderungen.')
 
   // Beim Umhängen ziehen die Unter-Tasks mit. Alle betroffenen
   // Zuständigen müssen im Zielprojekt Mitglied sein (DB-Trigger) —
@@ -984,6 +1030,21 @@ export async function updateTask(
     return fail(400, msg)
   }
 
+  // Übrige Aufgaben der Gruppe neu nummeriert (nur wenn die Mitte
+  // zwischen den Nachbarn nicht ging). Ein Fehler hier lässt die
+  // Reihenfolge unvollständig, aber nichts kaputt — die Oberfläche
+  // übernimmt die Positionen aus der Antwort.
+  const positionen: Record<string, number> = {}
+  if (typeof task.position === 'number') positionen[id] = task.position
+  if (weiterePositionen.size > 0) {
+    const ergebnisse = await Promise.all([...weiterePositionen].map(async ([tid, pos]) => {
+      const { error: posFehler } = await supabase.from('tasks').update({ position: pos }).eq('id', tid)
+      if (!posFehler) positionen[tid] = pos
+      return posFehler
+    }))
+    if (ergebnisse.some(e => e)) console.error('Reihenfolge nicht vollständig gespeichert:', id)
+  }
+
   // Vertrauliche Aufgabe abgegeben: wer weder erstellt hat noch
   // beobachtet, sieht sie ab jetzt nicht mehr. Die Oberfläche nimmt
   // sie dann aus der Liste. Über MCP (Service Role) ist das immer
@@ -1056,8 +1117,10 @@ export async function updateTask(
         assignee_id: task.assignee_id,
         due_date: naechsteFaelligkeit(task.due_date, task.wiederholung as Wiederholung),
         wiederholung: task.wiederholung,
-        // Der Folge-Task bleibt im gleichen Ordner
+        // Der Folge-Task bleibt im gleichen Ordner — und an derselben
+        // Stelle der eigenen Reihenfolge
         folder_id: task.folder_id,
+        position: typeof task.position === 'number' ? task.position : null,
         vertraulich: task.vertraulich,
         created_by: userId,
       })
@@ -1221,7 +1284,7 @@ export async function updateTask(
     }
   }
 
-  return done({ task, folgeTask, zugriffEntfallen })
+  return done({ task, folgeTask, zugriffEntfallen, positionen })
 }
 
 // Task löschen

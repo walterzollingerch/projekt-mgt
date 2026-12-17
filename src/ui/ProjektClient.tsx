@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef, type DragEvent } from 'react'
 import { ArrowLeft, Plus, Search, Users, Archive, RotateCcw, CheckCircle2, Trash2, Pencil, MessageSquare, UserPlus, UserMinus, Paperclip, Bell, X, Repeat, Folder, FolderTree, ChevronDown, ChevronRight, ArrowUp, ArrowDown, Tags, FileUp, Sparkles, LayoutList, Columns3, CornerDownRight, Lock, ArrowDownUp, CalendarOff } from 'lucide-react'
 import Button from './komponenten/Button'
 import Badge from './komponenten/Badge'
@@ -19,6 +19,7 @@ import ScreeningDialog from './komponenten/ScreeningDialog'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
 import { TAG_FARBEN, TAG_CHIP_WAEHLBAR, ordnerFarbKlassen, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
+import { neuePositionen, umEinsVerschoben, vergleicheReihenfolge } from '../logik/reihenfolge'
 import { planLesen, type ImportPlan } from '../logik/csvImport'
 import { einsetzen, machT, type Woerterbuch } from './texte'
 
@@ -89,6 +90,9 @@ interface TaskRow {
   wiederholung: 'woechentlich' | 'monatlich' | 'jaehrlich' | null
   parent_task_id: string | null
   folder_id: string | null
+  /* Eigene Reihenfolge in Ordner bzw. Mutter-Task (sql/modul/17);
+     null oder fehlend = nicht eingeordnet, steht hinten */
+  position?: number | null
   /* Nur für Beteiligte sichtbar (sql/modul/13). Optional: eine Seite,
      die die Spalte nicht mitlädt, zeigt einfach keine Kennzeichnung. */
   vertraulich?: boolean
@@ -181,11 +185,13 @@ function tagIdsVon(task: TaskRow): string[] {
 // Aufgaben gelten als fällig
 const nachFaelligkeit = (a: TaskRow, b: TaskRow) => vergleicheFaelligkeit(a.due_date, b.due_date)
 
-// Offene Tasks hierarchisch ordnen: Mutter-Tasks nach Fälligkeit,
-// ihre offenen Unter-Tasks direkt eingerückt darunter
+// Offene Tasks hierarchisch ordnen: Mutter-Tasks in der gewählten
+// Sortierung, ihre offenen Unter-Tasks direkt eingerückt darunter —
+// nach Fälligkeit, in der eigenen Reihenfolge nach ihrer Position
 function hierarchisch(
   offen: TaskRow[],
-  vergleich: (a: TaskRow, b: TaskRow) => number = nachFaelligkeit
+  vergleich: (a: TaskRow, b: TaskRow) => number = nachFaelligkeit,
+  kinderVergleich: (a: TaskRow, b: TaskRow) => number = nachFaelligkeit
 ): { task: TaskRow; istKind: boolean }[] {
   const wurzeln = offen
     .filter(t => !t.parent_task_id)
@@ -195,7 +201,7 @@ function hierarchisch(
     result.push({ task: wurzel, istKind: false })
     offen
       .filter(t => t.parent_task_id === wurzel.id)
-      .sort(nachFaelligkeit)
+      .sort(kinderVergleich)
       .forEach(kind => result.push({ task: kind, istKind: true }))
   }
   // Offene Unter-Tasks, deren Mutter bereits geschlossen/gelöscht
@@ -255,18 +261,29 @@ function istOhneFaelligkeit(task: TaskRow): boolean {
 type Ansicht = 'ordner' | 'board' | 'personen'
 const ANSICHT_SCHLUESSEL = 'projekt-mgt.ansicht'
 
-// Sortierung der Karten in den Personen-Spalten — wie die Ansicht
-// eine persönliche Gewohnheit, deshalb ebenfalls im Browser.
-type BoardSortierung = 'datum' | 'tags'
+// Sortierung der offenen Aufgaben — wie die Ansicht eine persönliche
+// Gewohnheit, deshalb ebenfalls im Browser. «eigene» ist die von Hand
+// gesetzte Reihenfolge (sql/modul/17): Die Reihenfolge selbst gilt
+// für das ganze Projekt, ob man nach ihr sortiert, entscheidet jede
+// Person für sich.
+type BoardSortierung = 'datum' | 'tags' | 'eigene'
 const SORTIERUNG_SCHLUESSEL = 'projekt-mgt.board-sortierung'
+
+function alsSortierung(wert: string | null): BoardSortierung {
+  return wert === 'tags' || wert === 'eigene' ? wert : 'datum'
+}
 
 function gespeicherteSortierung(): BoardSortierung {
   try {
-    return localStorage.getItem(SORTIERUNG_SCHLUESSEL) === 'tags' ? 'tags' : 'datum'
+    return alsSortierung(localStorage.getItem(SORTIERUNG_SCHLUESSEL))
   } catch {
     return 'datum'
   }
 }
+
+// Wo eine gezogene Aufgabe in der eigenen Reihenfolge landen würde:
+// vor oder nach der Aufgabe, über der sie gerade schwebt
+type Einfuegen = { id: string; nachher: boolean }
 
 function gespeicherteAnsicht(): Ansicht {
   try {
@@ -349,6 +366,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const [ziehtTaskId, setZiehtTaskId] = useState<string | null>(null)
   const [zielGruppe, setZielGruppe] = useState<string | null>(null)
   const [ziehFehler, setZiehFehler] = useState('')
+  // Eigene Reihenfolge: Einfügemarke beim Ziehen über eine Aufgabe
+  const [einfuegen, setEinfuegen] = useState<Einfuegen | null>(null)
   // Eingeklappte Ordner-Sektionen ('ohne' = Aufgaben ohne Ordner)
   const [eingeklappt, setEingeklappt] = useState<Set<string>>(new Set())
 
@@ -487,17 +506,36 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     return liste.filter(t => treffer.has(t.id) || eltern.has(t.id))
   }, [filterTags, passtZuTagFilter])
 
+  // Sortierung der offenen Aufgaben, in der Liste und in beiden
+  // Boards. Eigene Reihenfolge: nach Position (sql/modul/17). Nach Tags: in der
+  // Reihenfolge der Tag-Pflege nach dem ersten Tag der Aufgabe,
+  // Aufgaben ohne Tag zuletzt; innerhalb desselben Tags nach Fälligkeit
+  const boardVergleich = useMemo(() => {
+    if (boardSortierung === 'eigene') return vergleicheReihenfolge
+    if (boardSortierung !== 'tags') return nachFaelligkeit
+    const tagRang = (t: TaskRow) => {
+      const erster = tagsVonTask(t.tags, tags)[0]
+      if (!erster) return Number.MAX_SAFE_INTEGER
+      const i = tags.findIndex(g => g.id === erster.id)
+      return i === -1 ? Number.MAX_SAFE_INTEGER - 1 : i
+    }
+    return (a: TaskRow, b: TaskRow) => tagRang(a) - tagRang(b) || nachFaelligkeit(a, b)
+  }, [boardSortierung, tags])
+  // Unter-Tasks: in der eigenen Reihenfolge nach Position, sonst wie
+  // bisher nach Fälligkeit
+  const kinderVergleich = boardSortierung === 'eigene' ? vergleicheReihenfolge : nachFaelligkeit
+
   const offeneGruppen = useMemo(() => {
     const offen = nachTagFilter(tasks.filter(t => t.status === 'offen'))
     const bekannt = new Set(folders.map(f => f.id))
     const gruppen: { folder: FolderRow | null; eintraege: { task: TaskRow; istKind: boolean }[] }[] =
-      folders.map(f => ({ folder: f, eintraege: hierarchisch(offen.filter(t => t.folder_id === f.id)) }))
-    const ohne = hierarchisch(offen.filter(t => !t.folder_id || !bekannt.has(t.folder_id)))
+      folders.map(f => ({ folder: f, eintraege: hierarchisch(offen.filter(t => t.folder_id === f.id), boardVergleich, kinderVergleich) }))
+    const ohne = hierarchisch(offen.filter(t => !t.folder_id || !bekannt.has(t.folder_id)), boardVergleich, kinderVergleich)
     // Während eine Aufgabe gezogen wird, steht «Ohne Ordner» auch leer
     // da — sonst gäbe es kein Ziel, um sie aus einem Ordner zu nehmen
     if (ohne.length > 0 || folders.length === 0 || ziehtTaskId) gruppen.push({ folder: null, eintraege: ohne })
     return gruppen
-  }, [tasks, folders, nachTagFilter, ziehtTaskId])
+  }, [tasks, folders, nachTagFilter, ziehtTaskId, boardVergleich, kinderVergleich])
   const archivierteTasks = useMemo(() => {
     const geschlossen = nachTagFilter(tasks.filter(t => t.status === 'geschlossen'))
       .sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? ''))
@@ -513,19 +551,6 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const istMitglied = members.some(m => m.profile_id === userId)
   const darfTasksBearbeiten = isManager || istMitglied
 
-  // Sortierung der Karten in beiden Boards. Nach Tags: in der
-  // Reihenfolge der Tag-Pflege nach dem ersten Tag der Aufgabe,
-  // Aufgaben ohne Tag zuletzt; innerhalb desselben Tags nach Fälligkeit
-  const boardVergleich = useMemo(() => {
-    if (boardSortierung !== 'tags') return nachFaelligkeit
-    const tagRang = (t: TaskRow) => {
-      const erster = tagsVonTask(t.tags, tags)[0]
-      if (!erster) return Number.MAX_SAFE_INTEGER
-      const i = tags.findIndex(g => g.id === erster.id)
-      return i === -1 ? Number.MAX_SAFE_INTEGER - 1 : i
-    }
-    return (a: TaskRow, b: TaskRow) => tagRang(a) - tagRang(b) || nachFaelligkeit(a, b)
-  }, [boardSortierung, tags])
 
   // Offene Tasks nach zuständiger Person: «Ich» zuerst, dann die
   // anderen alphabetisch, «Nicht zugewiesen» zuletzt. Gezeigt wird,
@@ -575,11 +600,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     const offen = nachTagFilter(tasks.filter(t => t.status === 'offen'))
     const bekannt = new Set(folders.map(f => f.id))
     const spalten: { folder: FolderRow | null; eintraege: { task: TaskRow; istKind: boolean }[] }[] = [
-      { folder: null, eintraege: hierarchisch(offen.filter(t => !t.folder_id || !bekannt.has(t.folder_id)), boardVergleich) },
-      ...folders.map(f => ({ folder: f, eintraege: hierarchisch(offen.filter(t => t.folder_id === f.id), boardVergleich) })),
+      { folder: null, eintraege: hierarchisch(offen.filter(t => !t.folder_id || !bekannt.has(t.folder_id)), boardVergleich, kinderVergleich) },
+      ...folders.map(f => ({ folder: f, eintraege: hierarchisch(offen.filter(t => t.folder_id === f.id), boardVergleich, kinderVergleich) })),
     ]
     return spalten
-  }, [tasks, folders, nachTagFilter, boardVergleich])
+  }, [tasks, folders, nachTagFilter, boardVergleich, kinderVergleich])
 
   // Das persönliche Projekt «Eigene Tasks»: keine Firma, genau ein
   // Mitglied, alles mir zugewiesen. Es wird nicht verwaltet — weder
@@ -590,6 +615,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const darfVerwalten = isManager && !istEigenesProjekt
   // Wirksame Ansicht: im eigenen Projekt gibt es kein Personen-Board
   const sicht: Ansicht = istEigenesProjekt && ansicht === 'personen' ? 'ordner' : ansicht
+  // Eigene Reihenfolge (sql/modul/17): umsortiert wird in der Liste
+  // und im Ordner-Board. Nicht im Personen-Board — dort heisst Ziehen
+  // «übergeben» — und nicht, solange ein Tag-Filter Aufgaben
+  // ausblendet: «einen Platz nach oben» ginge dann an einer
+  // unsichtbaren Aufgabe vorbei.
+  const reihenfolgeAktiv = boardSortierung === 'eigene' && darfTasksBearbeiten && sicht !== 'personen' && filterTags.size === 0
 
   const titelRef = useRef<HTMLInputElement>(null)
 
@@ -1043,6 +1074,163 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setze(vorher)
       setZiehFehler(txt('Die Aufgabe konnte nicht verschoben werden.'))
     }
+  }
+
+  // --- Eigene Reihenfolge (sql/modul/17) ---
+  // Ordner einer Aufgabe, wie die Ansicht ihn zeigt: ein unbekannter
+  // Ordner zählt als «ohne Ordner»
+  const ordnerVon = (t: TaskRow) => (t.folder_id && folders.some(f => f.id === t.folder_id) ? t.folder_id : null)
+
+  // Die Gruppe, in der eine Aufgabe ihren Platz hat — offene Mutter-
+  // Tasks desselben Ordners bzw. offene Unter-Tasks desselben
+  // Mutter-Tasks —, in der eigenen Reihenfolge
+  const geschwisterVon = (t: TaskRow) => tasks
+    .filter(x => x.status === 'offen' && (x.parent_task_id ?? null) === (t.parent_task_id ?? null)
+      && (t.parent_task_id ? true : ordnerVon(x) === ordnerVon(t)))
+    .sort(vergleicheReihenfolge)
+
+  // Neue Reihenfolge speichern. `neueIds` ist die ganze Gruppe in der
+  // neuen Reihenfolge, die Aufgabe eingeschlossen; `zielOrdner` ist
+  // gesetzt, wenn ein Mutter-Task dabei in einen anderen Ordner geht.
+  // Die Anzeige rechnet mit derselben Regel wie der Server und
+  // übernimmt danach dessen Positionen. Eine Mail löst das nicht aus.
+  const ordneEin = async (taskId: string, neueIds: string[], zielOrdner?: string | null) => {
+    const task = tasks.find(t => t.id === taskId)
+    if (!task) return
+    const ordnerWechsel = zielOrdner !== undefined && !task.parent_task_id && ordnerVon(task) !== zielOrdner
+    const vorher = tasks
+    const nachId = new Map(tasks.map(t => [t.id, t]))
+    const lokal = neuePositionen(neueIds.map(id => ({ id, position: nachId.get(id)?.position ?? null })), taskId)
+    if (lokal.size === 0 && !ordnerWechsel) return
+    setZiehFehler('')
+    setTasks(prev => prev.map(t => {
+      let neu = t
+      const pos = lokal.get(t.id)
+      if (pos !== undefined) neu = { ...neu, position: pos }
+      if (ordnerWechsel && (t.id === taskId || t.parent_task_id === taskId)) neu = { ...neu, folder_id: zielOrdner ?? null }
+      return neu
+    }))
+    if (ordnerWechsel) {
+      // Das Ziel aufklappen, sonst verschwindet die Aufgabe scheinbar
+      setEingeklappt(prev => {
+        const key = zielOrdner ?? 'ohne'
+        if (!prev.has(key)) return prev
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+    }
+    try {
+      const res = await fetch(`/api/aufgaben/tasks/${taskId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reihenfolge: neueIds, ...(ordnerWechsel ? { folder_id: zielOrdner ?? null } : {}) }),
+      })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setTasks(vorher)
+        setZiehFehler(result.error || txt('Die Reihenfolge konnte nicht gespeichert werden.'))
+        return
+      }
+      const positionen = (result.positionen ?? {}) as Record<string, number>
+      if (Object.keys(positionen).length > 0) {
+        setTasks(prev => prev.map(t => (typeof positionen[t.id] === 'number' ? { ...t, position: positionen[t.id] } : t)))
+      }
+    } catch {
+      setTasks(vorher)
+      setZiehFehler(txt('Die Reihenfolge konnte nicht gespeichert werden.'))
+    }
+  }
+
+  // Pfeil-Knöpfe: einen Platz nach oben oder unten — auch auf dem
+  // Handy, wo es kein Ziehen gibt
+  const verschiebeUmEins = (task: TaskRow, richtung: -1 | 1) => {
+    const neu = umEinsVerschoben(geschwisterVon(task), task.id, richtung)
+    if (neu) ordneEin(task.id, neu.map(t => t.id))
+  }
+
+  // Lässt sich `gezogen` vor oder nach `ziel` einordnen? Mutter-Tasks
+  // zu Mutter-Tasks (auch in einem anderen Ordner), Unter-Tasks nur
+  // innerhalb ihres Mutter-Tasks
+  const passtZumEinordnen = (gezogen: TaskRow | null | undefined, ziel: TaskRow) =>
+    !!gezogen && gezogen.id !== ziel.id && ziel.status === 'offen' && gezogen.status === 'offen'
+    && (gezogen.parent_task_id ?? null) === (ziel.parent_task_id ?? null)
+
+  // Gezogene Aufgabe vor oder nach `ziel` ablegen
+  const legeAb = (gezogenId: string, ziel: TaskRow, nachher: boolean) => {
+    const gezogen = tasks.find(t => t.id === gezogenId)
+    if (!gezogen || !passtZumEinordnen(gezogen, ziel)) return
+    const gruppe = geschwisterVon(ziel).filter(t => t.id !== gezogenId)
+    const stelle = gruppe.findIndex(t => t.id === ziel.id) + (nachher ? 1 : 0)
+    const neu = [...gruppe.slice(0, stelle), gezogen, ...gruppe.slice(stelle)]
+    ordneEin(gezogenId, neu.map(t => t.id), ziel.parent_task_id ? undefined : ordnerVon(ziel))
+  }
+
+  // Gezogene Aufgabe auf die freie Fläche eines Ordners gelegt: in der
+  // eigenen Reihenfolge ans Ende dieses Ordners
+  const haengeAnOrdner = (gezogenId: string, folderId: string | null) => {
+    const gezogen = tasks.find(t => t.id === gezogenId)
+    if (!gezogen || gezogen.parent_task_id) return
+    const gruppe = tasks
+      .filter(x => x.status === 'offen' && !x.parent_task_id && x.id !== gezogenId && ordnerVon(x) === folderId)
+      .sort(vergleicheReihenfolge)
+    ordneEin(gezogenId, [...gruppe.map(t => t.id), gezogenId], folderId)
+  }
+
+  // Ziehen über eine Aufgabe: Einfügemarke davor oder danach. Fängt
+  // das Ereignis ab, damit der Ordner darunter nicht zusätzlich als
+  // Ziel aufleuchtet.
+  const einordnenHandler = (task: TaskRow) => {
+    if (!reihenfolgeAktiv || task.status !== 'offen') return {}
+    return {
+      onDragOver: (e: DragEvent<HTMLDivElement>) => {
+        const gezogen = ziehtTaskId ? tasks.find(t => t.id === ziehtTaskId) : null
+        if (!passtZumEinordnen(gezogen, task)) return
+        e.preventDefault()
+        e.stopPropagation()
+        e.dataTransfer.dropEffect = 'move'
+        const r = e.currentTarget.getBoundingClientRect()
+        const nachher = e.clientY > r.top + r.height / 2
+        if (einfuegen?.id !== task.id || einfuegen.nachher !== nachher) setEinfuegen({ id: task.id, nachher })
+        if (zielGruppe) setZielGruppe(null)
+      },
+      onDrop: (e: DragEvent<HTMLDivElement>) => {
+        const id = e.dataTransfer.getData('text/plain') || ziehtTaskId
+        const gezogen = id ? tasks.find(t => t.id === id) : null
+        if (!id || !passtZumEinordnen(gezogen, task)) return
+        e.preventDefault()
+        e.stopPropagation()
+        const nachher = einfuegen?.id === task.id ? einfuegen.nachher : false
+        setZiehtTaskId(null)
+        setZielGruppe(null)
+        setEinfuegen(null)
+        legeAb(id, task, nachher)
+      },
+    }
+  }
+
+  // Einfügemarke als Linie über oder unter der Aufgabe
+  const einfuegeMarke = (task: TaskRow) =>
+    einfuegen?.id === task.id
+      ? { boxShadow: `0 ${einfuegen.nachher ? 3 : -3}px 0 0 var(--pm-akzent,#1a5276)` }
+      : undefined
+
+  // ↑/↓ an jeder Aufgabe, solange die eigene Reihenfolge aktiv ist
+  const renderPfeile = (task: TaskRow) => {
+    if (!reihenfolgeAktiv || task.status !== 'offen') return null
+    const gruppe = geschwisterVon(task)
+    const i = gruppe.findIndex(t => t.id === task.id)
+    const knopf = 'p-1 rounded text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-gray-400 disabled:cursor-default transition-colors'
+    return (
+      <span className="inline-flex items-center shrink-0" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+        <button type="button" className={knopf} disabled={i <= 0} title={txt('Einen Platz nach oben')} aria-label={txt('«{0}» einen Platz nach oben', task.titel)} onClick={() => verschiebeUmEins(task, -1)}>
+          <ArrowUp size={14} />
+        </button>
+        <button type="button" className={knopf} disabled={i === -1 || i >= gruppe.length - 1} title={txt('Einen Platz nach unten')} aria-label={txt('«{0}» einen Platz nach unten', task.titel)} onClick={() => verschiebeUmEins(task, 1)}>
+          <ArrowDown size={14} />
+        </button>
+      </span>
+    )
   }
 
   // Karte im Personen-Board in die Spalte einer anderen Person
@@ -1505,15 +1693,19 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // und Fokus bleiben wie bei einer Schaltfläche.
   const renderTaskRow = (task: TaskRow, istKind = false) => {
     // Ziehen in einen anderen Ordner: offene Mutter-Tasks, sobald das
-    // Projekt Ordner hat. Unter-Tasks folgen ihrem Mutter-Task. Auf
-    // Touch-Geräten gibt es kein Ziehen — dort bleibt das Feld
-    // «Ordner» im Aufgaben-Dialog.
-    const ziehbar = darfTasksBearbeiten && folders.length > 0 && task.status === 'offen' && !task.parent_task_id
+    // Projekt Ordner hat. Unter-Tasks folgen ihrem Mutter-Task. In der
+    // eigenen Reihenfolge lässt sich jede offene Aufgabe ziehen, um sie
+    // umzusortieren. Auf Touch-Geräten gibt es kein Ziehen — dort
+    // bleiben das Feld «Ordner» im Aufgaben-Dialog und die Pfeile.
+    const ziehbar = darfTasksBearbeiten && task.status === 'offen'
+      && (reihenfolgeAktiv || (folders.length > 0 && !task.parent_task_id))
     return (
     <div
       key={task.id}
       role="button"
       tabIndex={0}
+      style={einfuegeMarke(task)}
+      {...einordnenHandler(task)}
       draggable={ziehbar}
       onDragStart={ziehbar ? e => {
         e.dataTransfer.setData('text/plain', task.id)
@@ -1522,7 +1714,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         // «Ohne Ordner» erscheint), bricht Chrome das Ziehen sofort ab
         setTimeout(() => setZiehtTaskId(task.id), 0)
       } : undefined}
-      onDragEnd={ziehbar ? () => { setZiehtTaskId(null); setZielGruppe(null) } : undefined}
+      onDragEnd={ziehbar ? () => { setZiehtTaskId(null); setZielGruppe(null); setEinfuegen(null) } : undefined}
       onClick={() => openDetail(task)}
       onKeyDown={e => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -1530,7 +1722,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           openDetail(task)
         }
       }}
-      title={ziehbar ? txt('Öffnen — oder in einen anderen Ordner ziehen') : undefined}
+      title={!ziehbar ? undefined : reihenfolgeAktiv ? txt('Öffnen — oder ziehen, um die Reihenfolge zu ändern') : txt('Öffnen — oder in einen anderen Ordner ziehen')}
       className={`w-full text-left bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[var(--pm-akzent,#1a5276)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] cursor-pointer transition-colors flex items-start sm:items-center justify-between gap-3 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${istKind ? 'ml-3 w-[calc(100%-0.75rem)] sm:ml-6 sm:w-[calc(100%-1.5rem)] border-l-4 border-l-[var(--pm-akzent-mittel,#d4e6f1)]' : ''}`}
     >
       <div className="min-w-0 flex-1">
@@ -1580,6 +1772,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         </div>
       </div>
       <div className="flex flex-wrap justify-end items-center gap-x-2 gap-y-1 shrink-0 max-w-[45%] sm:max-w-none">
+        {renderPfeile(task)}
         {noteCount(task) > 0 && (
           <span
             role="button"
@@ -1628,13 +1821,16 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     // Ziehen in die Spalte einer anderen Person wechselt die
     // Zuständigkeit. Wie die Listenzeile ein <div role="button">,
     // weil Firefox Schaltflächen nicht ziehen lässt.
-    // Im Ordner-Board nur Mutter-Tasks — Unter-Tasks folgen ihrem Ordner
-    const ziehbar = darfTasksBearbeiten && task.status === 'offen' && (!ordnerBoard || !task.parent_task_id)
+    // Im Ordner-Board nur Mutter-Tasks — Unter-Tasks folgen ihrem
+    // Ordner; in der eigenen Reihenfolge auch sie, zum Umsortieren
+    const ziehbar = darfTasksBearbeiten && task.status === 'offen' && (!ordnerBoard || !task.parent_task_id || reihenfolgeAktiv)
     return (
       <div
         key={task.id}
         role="button"
         tabIndex={0}
+        style={ordnerBoard ? einfuegeMarke(task) : undefined}
+        {...(ordnerBoard ? einordnenHandler(task) : {})}
         draggable={ziehbar}
         onDragStart={ziehbar ? e => {
           e.dataTransfer.setData('text/plain', task.id)
@@ -1642,7 +1838,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           // Verzögert — siehe renderTaskRow
           setTimeout(() => setZiehtTaskId(task.id), 0)
         } : undefined}
-        onDragEnd={ziehbar ? () => { setZiehtTaskId(null); setZielGruppe(null) } : undefined}
+        onDragEnd={ziehbar ? () => { setZiehtTaskId(null); setZielGruppe(null); setEinfuegen(null) } : undefined}
         onClick={() => openDetail(task)}
         onKeyDown={e => {
           if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -1650,7 +1846,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             openDetail(task)
           }
         }}
-        title={!ziehbar ? undefined : ordnerBoard ? txt('Öffnen — oder in eine andere Spalte ziehen') : txt('Öffnen — oder in die Spalte einer anderen Person ziehen')}
+        title={!ziehbar ? undefined : ordnerBoard && reihenfolgeAktiv ? txt('Öffnen — oder ziehen, um die Reihenfolge zu ändern') : ordnerBoard ? txt('Öffnen — oder in eine andere Spalte ziehen') : txt('Öffnen — oder in die Spalte einer anderen Person ziehen')}
         className={`text-left bg-white rounded-lg border border-gray-200 shadow-sm p-3 hover:border-[var(--pm-akzent,#1a5276)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] cursor-pointer transition-colors flex flex-col gap-1.5 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${unterMutter ? 'ml-3 w-[calc(100%-0.75rem)] border-l-4 border-l-[var(--pm-akzent-mittel,#d4e6f1)]' : 'w-full'}`}
       >
         {mutter && !unterMutter && (
@@ -1712,6 +1908,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <Folder size={12} className={`shrink-0 ${ordnerFarbKlassen(ordner.farbe)?.symbol ?? ''}`} />
               <span className="truncate">{ordner.name}</span>
             </span>
+          )}
+          {ordnerBoard && reihenfolgeAktiv && task.status === 'offen' && (
+            <span className="ml-auto">{renderPfeile(task)}</span>
           )}
         </div>
         {kinderAnderswo.length > 0 && (
@@ -1828,22 +2027,21 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             das Personen-Board, dort gibt es nur eine Person */}
         {tab === 'offen' && (
           <div className="ml-auto flex items-center gap-0.5 mb-1.5" role="group" aria-label={txt('Anordnung')}>
-            {/* Sortierung der Karten — in beiden Boards; die
-                Ordner-Liste bleibt nach Fälligkeit geordnet */}
-            {sicht !== 'ordner' && (
-              <label className="inline-flex items-center gap-1 mr-1 text-xs text-gray-500" title={txt('Sortierung innerhalb der Spalten')}>
-                <ArrowDownUp size={14} className="shrink-0" />
-                <span className="sr-only">{txt('Sortierung innerhalb der Spalten')}</span>
-                <select
-                  value={boardSortierung}
-                  onChange={e => sortierungWaehlen(e.target.value === 'tags' ? 'tags' : 'datum')}
-                  className="py-1.5 pl-1.5 pr-6 border border-gray-200 rounded-md text-xs bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
-                >
-                  <option value="datum">{txt('Nach Datum')}</option>
-                  <option value="tags">{txt('Nach Tags')}</option>
-                </select>
-              </label>
-            )}
+            {/* Sortierung — in der Liste und in beiden Boards. «Eigene
+                Reihenfolge» ist die von Hand gesetzte (sql/modul/17). */}
+            <label className="inline-flex items-center gap-1 mr-1 text-xs text-gray-500" title={txt('Sortierung')}>
+              <ArrowDownUp size={14} className="shrink-0" />
+              <span className="sr-only">{txt('Sortierung')}</span>
+              <select
+                value={boardSortierung}
+                onChange={e => sortierungWaehlen(alsSortierung(e.target.value))}
+                className="py-1.5 pl-1.5 pr-6 border border-gray-200 rounded-md text-xs bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
+              >
+                <option value="datum">{txt('Nach Datum')}</option>
+                <option value="tags">{txt('Nach Tags')}</option>
+                <option value="eigene">{txt('Eigene Reihenfolge')}</option>
+              </select>
+            </label>
             {([
               { wert: 'ordner', Icon: LayoutList, label: txt('Liste') },
               { wert: 'board', Icon: Columns3, label: txt('Board') },
@@ -1899,6 +2097,15 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             </button>
           )}
         </div>
+      )}
+
+      {/* Eigene Reihenfolge: wie man sie ändert — oder warum gerade nicht */}
+      {tab === 'offen' && boardSortierung === 'eigene' && darfTasksBearbeiten && sicht !== 'personen' && (
+        <p className="mb-3 text-xs text-gray-500">
+          {filterTags.size > 0
+            ? txt('Zum Umsortieren den Tag-Filter zurücksetzen.')
+            : txt('Aufgaben ziehen oder mit den Pfeilen verschieben. Die Reihenfolge gilt für alle im Projekt.')}
+        </p>
       )}
 
       {/* Fehler beim Ziehen — in beiden Ansichten (Ordner, Personen) */}
@@ -1991,7 +2198,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               const key = folder?.id ?? 'ohne'
               const farbe = ordnerFarbKlassen(folder?.farbe)
               const gezogen = ziehtTaskId ? tasks.find(t => t.id === ziehtTaskId) : null
-              const istZiel = !!gezogen && (gezogen.folder_id ?? null) !== (folder?.id ?? null)
+              // Unter-Tasks wechseln den Ordner nur mit ihrem Mutter-Task
+              const istZiel = !!gezogen && !gezogen.parent_task_id && (gezogen.folder_id ?? null) !== (folder?.id ?? null)
               // «Ohne Ordner» nur zeigen, wenn dort etwas liegt, es noch
               // keine Ordner gibt oder gerade gezogen wird
               if (!folder && eintraege.length === 0 && folders.length > 0 && !ziehtTaskId) return null
@@ -2002,13 +2210,18 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     e.preventDefault()
                     e.dataTransfer.dropEffect = 'move'
                     if (zielGruppe !== key) setZielGruppe(key)
+                    if (einfuegen) setEinfuegen(null)
                   } : undefined}
                   onDrop={istZiel ? e => {
                     e.preventDefault()
                     const id = e.dataTransfer.getData('text/plain') || ziehtTaskId
                     setZiehtTaskId(null)
                     setZielGruppe(null)
-                    if (id) verschiebeInOrdner(id, folder?.id ?? null)
+                    setEinfuegen(null)
+                    if (id) {
+                      if (reihenfolgeAktiv) haengeAnOrdner(id, folder?.id ?? null)
+                      else verschiebeInOrdner(id, folder?.id ?? null)
+                    }
                   } : undefined}
                   className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${farbe ? `border-t-4 ${farbe.kopf}` : ''} ${istZiel && zielGruppe === key ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
                 >
@@ -2092,7 +2305,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             const farbe = ordnerFarbKlassen(folder?.farbe)
             // Ablageziel, solange eine Aufgabe aus einer ANDEREN Gruppe gezogen wird
             const gezogen = ziehtTaskId ? tasks.find(t => t.id === ziehtTaskId) : null
-            const istZiel = !!gezogen && (gezogen.folder_id ?? null) !== (folder?.id ?? null)
+            // Unter-Tasks wechseln den Ordner nur mit ihrem Mutter-Task
+            const istZiel = !!gezogen && !gezogen.parent_task_id && (gezogen.folder_id ?? null) !== (folder?.id ?? null)
             return (
               <section
                 key={key}
@@ -2100,13 +2314,18 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   e.preventDefault()
                   e.dataTransfer.dropEffect = 'move'
                   if (zielGruppe !== key) setZielGruppe(key)
+                  if (einfuegen) setEinfuegen(null)
                 } : undefined}
                 onDrop={istZiel ? e => {
                   e.preventDefault()
                   const id = e.dataTransfer.getData('text/plain') || ziehtTaskId
                   setZiehtTaskId(null)
                   setZielGruppe(null)
-                  if (id) verschiebeInOrdner(id, folder?.id ?? null)
+                  setEinfuegen(null)
+                  if (id) {
+                    if (reihenfolgeAktiv) haengeAnOrdner(id, folder?.id ?? null)
+                    else verschiebeInOrdner(id, folder?.id ?? null)
+                  }
                 } : undefined}
                 className={`rounded-lg border bg-gray-50/70 overflow-hidden transition-shadow ${farbe ? `border-l-4 ${farbe.rand}` : ''} ${istZiel && zielGruppe === key ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
               >

@@ -188,6 +188,7 @@ interface RohTask {
   project_id: string
   assignee_id?: string | null
   vertraulich?: boolean
+  position?: number | null
   created_by?: string | null
   created_at?: string | null
   updated_at?: string | null
@@ -211,6 +212,9 @@ function taskAusgabe(t: RohTask, projekte: NamenKarte, personen: NamenKarte, ord
     vertraulich: !!t.vertraulich,
     projekt: { id: t.project_id, name: projekte.get(t.project_id) ?? null },
     ordner: t.folder_id ? { id: t.folder_id, name: ordner.get(t.folder_id) ?? null } : null,
+    // Eigene Reihenfolge in Ordner bzw. Mutter-Task (sql/modul/17):
+    // kleiner = weiter oben; null = nicht eingeordnet, steht hinten
+    position: typeof t.position === 'number' ? t.position : null,
     tags: (tags.get(t.id) ?? []).map(g => ({ id: g.id, name: g.name })),
     zustaendig: t.assignee_id ? { id: t.assignee_id, name: personen.get(t.assignee_id) ?? null } : null,
     ist_unter_task: !!t.parent_task_id,
@@ -300,7 +304,7 @@ async function taskIdsMitTags(supabase: Db, tagIds: string[]): Promise<string[]>
   return [...new Set((data ?? []).map(z => z.task_id))]
 }
 
-const TASK_FELDER = 'id, project_id, titel, beschreibung, assignee_id, due_date, status, wiederholung, parent_task_id, folder_id, vertraulich, closed_at, created_by, created_at, updated_at'
+const TASK_FELDER = 'id, project_id, titel, beschreibung, assignee_id, due_date, status, wiederholung, parent_task_id, folder_id, position, vertraulich, closed_at, created_by, created_at, updated_at'
 
 /**
  * Wertliste für den PostgREST-Filter `not.in`. Wird für die
@@ -916,6 +920,7 @@ export const TOOLS: ToolDef[] = [
         tag_ids: { type: 'array', items: { type: 'string' }, description: 'Ersetzt die Tags der Aufgabe (leere Liste = alle Tags entfernen)' },
         project_id: { type: 'string', description: 'Zielprojekt beim Umhängen' },
         vertraulich: { type: 'boolean', description: 'true = nur für Beteiligte und Administratoren sichtbar' },
+        position: { type: ['number', 'null'], description: 'Eigene Reihenfolge innerhalb des Ordners bzw. des Mutter-Tasks: kleiner = weiter oben, null = nicht eingeordnet (steht hinten, nach Fälligkeit). Verschickt keine E-Mail.' },
         ohne_mail: OHNE_MAIL_SCHEMA,
         im_namen_von: IM_NAMEN_VON_SCHEMA,
       },
@@ -934,6 +939,7 @@ export const TOOLS: ToolDef[] = [
       if ('assignee_id' in args) eingabe.assignee_id = args.assignee_id
       if ('wiederholung' in args) eingabe.wiederholung = args.wiederholung
       if ('folder_id' in args) eingabe.folder_id = args.folder_id
+      if ('position' in args) eingabe.position = args.position
       if ('tag_ids' in args) eingabe.tag_ids = tagIdsAusArgs(args)
       if ('vertraulich' in args) {
         if (typeof args.vertraulich !== 'boolean') throw new ToolFehler('«vertraulich» muss true oder false sein.')

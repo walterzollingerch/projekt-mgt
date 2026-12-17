@@ -13,7 +13,7 @@ Wer den Code in `node_modules/@tomtalent/projekt-mgt` bearbeitet, verliert die �
 ## Aufbau
 
 ```
-sql/modul/    Migrationen des Moduls in Reihenfolge (01…15). In jeder App
+sql/modul/    Migrationen des Moduls in Reihenfolge (01…17). In jeder App
               identisch — hier stehen die Tabellen, Trigger und Policies,
               die dem Projekt-Mgt gehören.
 sql/host/     Was die Gastgeber-App bereitstellen muss. Pro App eine
@@ -67,7 +67,7 @@ projektMgtKonfigurieren({
 **4. Datenbank.** In dieser Reihenfolge:
 
 1. `sql/host/<app>_01_voraussetzungen.sql`
-2. `sql/modul/01` bis `15` der Reihe nach
+2. `sql/modul/01` bis `17` der Reihe nach
 3. `sql/host/<app>_02_profilzugriff.sql`
 
 Drei Dateien statt einer, weil Schritt 3 die Funktionen `is_project_manager()` und `shares_project_with()` aus `modul/01` benutzt. Stünde er in derselben Datei wie Schritt 1, würde ein Ausführen am Stück mit «function does not exist» abbrechen — eine Datei, die man nur teilweise ausführen darf, ist eine Falle.
@@ -226,6 +226,20 @@ npm run rechte-pruefen
 ```
 
 Es braucht nur Docker, baut aus `werkzeug/pruefung/00_host_attrappe.sql` und allen Dateien aus `sql/modul/` eine leere Datenbank im Container auf und spielt darin den Angriff Schritt für Schritt nach — jeder mit seinem erwarteten Ergebnis, dazu die Gegenproben, dass Zuweisen, Umhängen, Vererbung von «vertraulich», «Eigene Tasks» und der Service-Role-Weg weiter gehen. Wer an einer Policy oder einem Trigger auf `tasks` etwas ändert, lässt es laufen.
+
+## Eigene Reihenfolge (seit v1.32.0)
+
+Neben «Nach Datum» und «Nach Tags» gibt es die Sortierung **«Eigene Reihenfolge»**. Wer sie wählt, kann offene Aufgaben in der Liste und im Ordner-Board mit der Maus an eine andere Stelle ziehen oder mit ↑/↓ um einen Platz verschieben (auf Handy und Tablet nur so). Unter-Aufgaben lassen sich innerhalb ihres Mutter-Tasks umsortieren; ein Mutter-Task kann dabei auch in einen anderen Ordner wandern.
+
+- **Die Reihenfolge gilt für das ganze Projekt**, alle sehen dieselbe. Welche Sortierung jemand eingestellt hat, bleibt wie bisher eine persönliche Wahl im Browser.
+- **Gespeichert** in `tasks.position` (`sql/modul/17`), einer Kommazahl pro Gruppe (Mutter-Tasks eines Ordners, Unter-Tasks eines Mutter-Tasks). `null` heisst «nie eingeordnet»: Solche Aufgaben, also auch jede neue, stehen hinter den eingeordneten, untereinander nach Fälligkeit. Bestehende Projekte sehen darum unverändert aus, bis jemand die erste Aufgabe verschiebt.
+- **Verschieben ändert meist nur eine Zeile:** Die Aufgabe bekommt die Mitte zwischen ihren neuen Nachbarn. Neu durchnummeriert wird die Gruppe nur, wenn dort noch Aufgaben ohne Position stehen oder die Lücke zu klein wird. Die Regel steht an einer Stelle, `src/logik/reihenfolge.ts`, und Server wie Oberfläche rechnen damit.
+- **Keine Mail.** Verschieben ändert sonst nichts an der Aufgabe.
+- **Schnittstelle:** `PATCH /api/aufgaben/tasks/:id` nimmt `reihenfolge` (die IDs der ganzen Gruppe in der neuen Reihenfolge, diese Aufgabe eingeschlossen, auf Wunsch zusammen mit `folder_id`) oder `position` direkt. Die Antwort nennt unter `positionen` alle geschriebenen Werte. Der MCP-Zugang gibt `position` in jeder Aufgabe aus und nimmt sie in `update_task` an, so kommt die Reihenfolge auch durch einen Abgleich zwischen zwei Installationen.
+- **Nicht umsortiert wird** im Personen-Board (dort heisst Ziehen «übergeben») und solange ein Tag-Filter Aufgaben ausblendet.
+- Eine wiederkehrende Aufgabe gibt ihren Platz an die Folge-Aufgabe weiter.
+
+Neu ist eine Migration: `sql/modul/17_eigene_reihenfolge.sql`, in **jeder** Datenbank vor dem Code einspielen. Die Seiten laden die Aufgaben mit `*` und bekommen `position` damit von selbst.
 
 ## Angefangene Notiz geht nicht verloren (seit v1.31.0)
 
