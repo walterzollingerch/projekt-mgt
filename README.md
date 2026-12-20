@@ -251,6 +251,16 @@ Nie: Ordner pflegen, umhängen, «vertraulich», eigene Reihenfolge, Import, Scr
 
 **Reihenfolge:** Migration 18 zuerst, dann v1.33.0. Der MCP-Server fragt `ist_extern()` und lässt ohne die Funktion niemanden herein.
 
+### Externe einladen (seit v1.34.0)
+
+Mit der Prop `einladen` zeigt der Mitglieder-Dialog «Externe Person einladen»: Name, Mail, arbeitet für, Ablaufdatum, Sprache. Das Modul hat dafür **keine Route und keine Migration**, denn Konto, Anmeldung, Mail und Berechtigung gehören der App. Ohne die Prop ändert sich nichts.
+
+Die App liefert:
+
+1. `einladen={{ url, bisVorgabe, bisFruehestens, bisHoechstens, sprachen }}` an `ProjektClient`, aber nur, wenn die Person in dieses Projekt einladen darf.
+2. Eine Route unter `url`. Sie nimmt `EinladenEingabe` (POST, JSON) und antwortet mit `EinladenAntwort`: `{ member, mail }` bei einem neuen Konto, `{ erneut: true, mail }`, wenn dieselbe Adresse ihre Einladung nochmals bekommt, `{ error }` bei einem Fehler. `member` ist die Zeile aus `project_members` samt `profile` (`id, full_name, email, extern, arbeitet_fuer`).
+3. Die Berechtigung prüft die Route selbst nochmals. Die Prop blendet nur das Formular ein.
+
 ## Eigene Reihenfolge (seit v1.32.0)
 
 Neben «Nach Datum» und «Nach Tags» gibt es die Sortierung **«Eigene Reihenfolge»**. Wer sie wählt, kann offene Aufgaben in der Liste und im Ordner-Board mit der Maus an eine andere Stelle ziehen oder mit ↑/↓ um einen Platz verschieben (auf Handy und Tablet nur so). Unter-Aufgaben lassen sich innerhalb ihres Mutter-Tasks umsortieren; ein Mutter-Task kann dabei auch in einen anderen Ordner wandern.

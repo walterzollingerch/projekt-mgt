@@ -16,6 +16,7 @@ import { createClient } from './supabaseBrowser'
 import { formatDate } from '../hilfen'
 import TagModusSchalter from './komponenten/TagModusSchalter'
 import ScreeningDialog from './komponenten/ScreeningDialog'
+import EinladenFormular, { type EinladenAngebot } from './komponenten/EinladenFormular'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
 import { TAG_FARBEN, TAG_CHIP_WAEHLBAR, ordnerFarbKlassen, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
@@ -181,6 +182,9 @@ interface ProjektClientProps {
   /** Titel der Mutter-Tasks, die eine externe Person nicht öffnen darf
    *  (`mutter_task_titel()`), nach Task-ID */
   mutterTitel?: Record<string, string>
+  /** Gesetzt = die angemeldete Person darf in DIESES Projekt Externe
+   *  einladen. Ob sie es darf, entscheidet und prüft die App. */
+  einladen?: EinladenAngebot
   /** Die App setzt den Rahmen selbst: keine eigene Breite und kein Innenabstand. */
   eingebettet?: boolean
 }
@@ -306,7 +310,7 @@ function gespeicherteAnsicht(): Ansicht {
   }
 }
 
-export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, extern, mutterTitel = {}, eingebettet = false }: ProjektClientProps) {
+export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, extern, einladen, mutterTitel = {}, eingebettet = false }: ProjektClientProps) {
   // Externe Person in einem Firmenprojekt. In «Eigene Tasks» gelten
   // für sie keine Grenzen — dort gehört ihr alles.
   const externSicht = extern && !istPersoenlich(initialProject) ? extern : null
@@ -3377,6 +3381,15 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             </div>
           ))}
         </div>
+
+        {einladen && (
+          <EinladenFormular<MemberRow>
+            projectId={project.id}
+            angebot={einladen}
+            txt={txt}
+            onEingeladen={member => setMembers(prev => [...prev.filter(m => m.profile_id !== member.profile_id), member])}
+          />
+        )}
 
         <h4 className="text-sm font-semibold text-gray-700 mb-2">{txt('Hinzufügen')}</h4>
         {kandidaten.length > 0 && (
