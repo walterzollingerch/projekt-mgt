@@ -227,6 +227,30 @@ npm run rechte-pruefen
 
 Es braucht nur Docker, baut aus `werkzeug/pruefung/00_host_attrappe.sql` und allen Dateien aus `sql/modul/` eine leere Datenbank im Container auf und spielt darin den Angriff Schritt für Schritt nach — jeder mit seinem erwarteten Ergebnis, dazu die Gegenproben, dass Zuweisen, Umhängen, Vererbung von «vertraulich», «Eigene Tasks» und der Service-Role-Weg weiter gehen. Wer an einer Policy oder einem Trigger auf `tasks` etwas ändert, lässt es laufen.
 
+## Externe Mitarbeitende (seit v1.33.0)
+
+Ein externes Konto (Lieferant, Freelancerin) ist Projektmitglied, sieht aber nur die eigenen Aufgaben: zuständig, selbst erstellt oder als Beobachter eingetragen, dazu die Unter-Tasks eigener Mutter-Tasks. Vom Mutter-Task eines eigenen Unter-Tasks gibt es nur den Titel (`mutter_task_titel()`). Die Grenze steht in `sql/modul/18`.
+
+| | zugewiesen | selbst erstellt | beobachtet | übriges Projekt |
+|---|---|---|---|---|
+| Sehen | ja | ja | ja | nur mit Schalter «ganzes Projekt», nie Vertrauliches |
+| Status | ja | ja | nein | nein |
+| Titel, Termin, Ordner, Tags | nein | ja | nein | nein |
+| Notiz, Anhang | ja | ja | ja | nein |
+| Zuweisen | nein | an sich oder die Ansprechperson | nein | nein |
+
+Nie: Ordner pflegen, umhängen, «vertraulich», eigene Reihenfolge, Import, Screening, Mitglieder, MCP. In «Eigene Tasks» gelten keine Grenzen.
+
+**Was die App mitbringen muss, wenn sie externe Konten hat.** Ohne das bleibt alles wie bisher, niemand gilt als extern:
+
+1. Die drei Datenbankfunktionen ersetzen (`CREATE OR REPLACE`, gleiche Parameternamen): `ist_extern(p_profil)`, `ist_konto_aktiv(p_profil)` (mit Ablaufdatum) und `extern_verantwortlich(p_profil)`.
+2. `mitarbeiter_verzeichnis` zeigt Externen nur Personen mit gemeinsamem Projekt (`shares_project_with(id)`) und ohne Mailadresse.
+3. `host.personen` setzen. Externe sehen keine Adressen, ihre Notiz erreichte sonst niemanden.
+4. Den Seiten `extern` und `mutterTitel` geben, den Personen `extern` und `arbeitet_fuer`.
+5. In der Route `mitglieder` auch `PATCH` re-exportieren.
+
+**Reihenfolge:** Migration 18 zuerst, dann v1.33.0. Der MCP-Server fragt `ist_extern()` und lässt ohne die Funktion niemanden herein.
+
 ## Eigene Reihenfolge (seit v1.32.0)
 
 Neben «Nach Datum» und «Nach Tags» gibt es die Sortierung **«Eigene Reihenfolge»**. Wer sie wählt, kann offene Aufgaben in der Liste und im Ordner-Board mit der Maus an eine andere Stelle ziehen oder mit ↑/↓ um einen Platz verschieben (auf Handy und Tablet nur so). Unter-Aufgaben lassen sich innerhalb ihres Mutter-Tasks umsortieren; ein Mutter-Task kann dabei auch in einen anderen Ordner wandern.

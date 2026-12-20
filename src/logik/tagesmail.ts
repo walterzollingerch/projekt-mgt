@@ -141,6 +141,17 @@ async function ladeOffeneAufgaben(db: Db, profileId: string): Promise<TagesmailT
     }))
 }
 
+/** Externe: nur Projekte, in denen sie noch Mitglied sind — mehr sehen sie auch in der App nicht */
+async function nurEigeneProjekte(db: Db, profileId: string, aufgaben: TagesmailTask[]): Promise<TagesmailTask[]> {
+  const { data: extern, error } = await db.rpc('ist_extern', { p_profil: profileId })
+  if (error) throw error
+  if (!extern) return aufgaben
+  const { data, error: mitgliedFehler } = await db.from('project_members').select('project_id').eq('profile_id', profileId)
+  if (mitgliedFehler) throw mitgliedFehler
+  const projekte = new Set((data ?? []).map(m => m.project_id))
+  return aufgaben.filter(a => projekte.has(a.project_id))
+}
+
 function darfModulNutzen(p: Empfaenger): boolean {
   return !p.is_blocked && !!p.email?.includes('@') && (p.role === 'admin' || p.can_use_projects || p.can_manage_projects)
 }
@@ -179,7 +190,14 @@ export async function tagesmailVersenden(db: Db, optionen: TagesmailOptionen = {
 
     let aufgaben: TagesmailTask[]
     try {
-      aufgaben = await ladeOffeneAufgaben(db, person.id)
+      // Abgelaufene externe Konten (sql/modul/18) sind noch nicht gesperrt
+      const { data: aktiv, error: aktivFehler } = await db.rpc('ist_konto_aktiv', { p_profil: person.id })
+      if (aktivFehler) throw aktivFehler
+      if (!aktiv) {
+        ergebnis.uebersprungen++
+        continue
+      }
+      aufgaben = await nurEigeneProjekte(db, person.id, await ladeOffeneAufgaben(db, person.id))
     } catch (fehler) {
       console.error(`Tagesmail: Aufgaben für ${person.id} nicht ladbar:`, fehler)
       ergebnis.fehlgeschlagen++

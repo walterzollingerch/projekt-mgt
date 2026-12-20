@@ -43,8 +43,8 @@ export interface ProjektMgtDatabase {
         Relationships: [{ foreignKeyName: 'projects_company_id_fkey'; columns: ['company_id']; referencedRelation: 'companies'; referencedColumns: ['id'] }, { foreignKeyName: 'projects_created_by_fkey'; columns: ['created_by']; referencedRelation: 'profiles'; referencedColumns: ['id'] }, { foreignKeyName: 'projects_persoenlich_fuer_fkey'; columns: ['persoenlich_fuer']; referencedRelation: 'profiles'; referencedColumns: ['id'] }]
       }
       project_members: {
-        Row: { id: string; project_id: string; profile_id: string; added_by: string | null; created_at: string }
-        Insert: { id?: string; project_id: string; profile_id: string; added_by?: string | null; created_at?: string }
+        Row: { id: string; project_id: string; profile_id: string; added_by: string | null; ganzes_projekt: boolean; created_at: string }
+        Insert: { id?: string; project_id: string; profile_id: string; added_by?: string | null; ganzes_projekt?: boolean; created_at?: string }
         Update: { id?: string; project_id?: string; profile_id?: string; added_by?: string | null }
         Relationships: [{ foreignKeyName: 'project_members_project_id_fkey'; columns: ['project_id']; referencedRelation: 'projects'; referencedColumns: ['id'] }, { foreignKeyName: 'project_members_profile_id_fkey'; columns: ['profile_id']; referencedRelation: 'profiles'; referencedColumns: ['id'] }, { foreignKeyName: 'project_members_profile_id_fkey'; columns: ['profile_id']; referencedRelation: 'mitarbeiter_verzeichnis'; referencedColumns: ['id'] }, { foreignKeyName: 'project_members_added_by_fkey'; columns: ['added_by']; referencedRelation: 'profiles'; referencedColumns: ['id'] }]
       }
@@ -131,6 +131,15 @@ export interface ProjektMgtDatabase {
     Functions: {
       // Legt das persönliche Projekt der angemeldeten Person an,
       // falls es fehlt, und liefert seine ID (sql/modul/09).
+      // Externe Mitarbeitende (sql/modul/18). `ist_extern` und
+      // `ist_konto_aktiv` gehören der Gastgeber-App.
+      ist_extern: { Args: { p_profil: string }; Returns: boolean }
+      ist_konto_aktiv: { Args: { p_profil: string }; Returns: boolean }
+      mutter_task_titel: { Args: Record<string, never>; Returns: { id: string; titel: string }[] }
+      projektmitglied_sicht_setzen: {
+        Args: { p_project_id: string; p_profil: string; p_ganzes_projekt: boolean }
+        Returns: boolean
+      }
       persoenliches_projekt_sichern: {
         Args: Record<string, never>
         Returns: string

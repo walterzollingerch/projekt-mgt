@@ -100,6 +100,17 @@ export async function tokenAufloesen(
 
   if (!profile) return { ok: false, grund: 'Das zugehörige Benutzerprofil existiert nicht mehr.' }
   if (profile.is_blocked) return { ok: false, grund: 'Das zugehörige Benutzerprofil ist gesperrt.' }
+
+  // MCP gibt es für externe Konten nie: Der Zugang arbeitet mit der
+  // Service Role, und der Guard kennt ihre Sicht nicht. Lässt sich die
+  // Frage nicht beantworten (Migration 18 fehlt), bleibt der Zugang zu.
+  const { data: extern, error: externFehler } = await supabase.rpc('ist_extern', { p_profil: profile.id })
+  if (externFehler) {
+    console.error('MCP: ist_extern() nicht abfragbar (sql/modul/18 eingespielt?):', externFehler)
+    return { ok: false, grund: 'Der Zugang lässt sich gerade nicht prüfen. Bitte später erneut versuchen.' }
+  }
+  if (extern) return { ok: false, grund: 'Für externe Konten gibt es keinen MCP-Zugang.' }
+
   if (!optionen.ohneProjektRecht && !projektWerkzeugeErlaubt(profile))
     return { ok: false, grund: 'Diesem Profil fehlt das Recht «Projekt-Mgt verwenden».' }
 

@@ -15,6 +15,7 @@ import { formatDate } from '../hilfen'
 import { TAG_CHIP_WAEHLBAR, passtZuTags, tagsVonTask, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
 import { machT, type Woerterbuch } from './texte'
+import { personMitHerkunft, zuweisbarFuerExterne, type ExternSicht } from './extern'
 import { hatFaelligkeit, istFaelligBis, istUeberfaelligAm, vergleicheFaelligkeit } from '../logik/faelligkeit'
 
 interface ProfileOption {
@@ -23,6 +24,9 @@ interface ProfileOption {
   email: string
   /* Für die Firmen-Eingrenzung bei der Mitgliederwahl */
   company_id?: string | null
+  /* Externes Konto (sql/modul/18) und für wen es arbeitet */
+  extern?: boolean | null
+  arbeitet_fuer?: string | null
 }
 
 interface ProjectRow {
@@ -96,6 +100,8 @@ interface AufgabenClientProps {
   profiles: ProfileOption[]
   isManager: boolean
   userId: string
+  /** Gesetzt, wenn die angemeldete Person extern ist (sql/modul/18) */
+  extern?: ExternSicht
   /** Beschriftungen überschreiben; fehlt ein Eintrag, bleibt der
    *  deutsche Text stehen. Inhalte werden nie übersetzt. */
   texte?: Woerterbuch
@@ -111,7 +117,7 @@ interface AufgabenClientProps {
 }
 
 const emptyProjektForm = { name: '', company_id: '', beschreibung: '', member_ids: [] as string[] }
-const emptyTaskForm = { project_id: '', titel: '', beschreibung: '', assignee_id: '', due_date: '', wiederholung: '', folder_id: '', tag_ids: [] as string[], vertraulich: false }
+const leeresTaskFormular = { project_id: '', titel: '', beschreibung: '', assignee_id: '', due_date: '', wiederholung: '', folder_id: '', tag_ids: [] as string[], vertraulich: false }
 
 const SUCHE_SELECT = 'id, titel, beschreibung, due_date, status, project_id, assignee_id, parent_task_id, folder_id, vertraulich, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name), project:projects(id, name), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))'
 
@@ -149,7 +155,9 @@ function sucheEscapen(q: string): string {
   return q.replace(/[,()"\\%_]/g, ' ').trim()
 }
 
-export default function AufgabenClient({ initialProjects, initialOffeneTasks, folders, tags, companies, profiles, isManager, userId, basisPfad = '/aufgaben', texte, ohneTagesmail = false, eingebettet = false }: AufgabenClientProps) {
+export default function AufgabenClient({ initialProjects, initialOffeneTasks, folders, tags, companies, profiles, isManager, userId, basisPfad = '/aufgaben', texte, extern, ohneTagesmail = false, eingebettet = false }: AufgabenClientProps) {
+  // Externe legen Aufgaben für sich an
+  const emptyTaskForm = { ...leeresTaskFormular, assignee_id: extern ? userId : '' }
   const txt = machT(texte)
   const [mitgliedFilter, setMitgliedFilter] = useState(leererPersonenFilter)
   const labels = faelligLabels(txt)
@@ -966,7 +974,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               // Ist das Projekt schon gesetzt, steht der Cursor im Titel
               autoFocus={!taskForm.project_id}
               value={taskForm.project_id}
-              onChange={e => setTaskForm(f => ({ ...f, project_id: e.target.value, assignee_id: '', folder_id: '', tag_ids: [] }))}
+              onChange={e => setTaskForm(f => ({ ...f, project_id: e.target.value, assignee_id: emptyTaskForm.assignee_id, folder_id: '', tag_ids: [] }))}
               className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
             >
               <option value="">{txt('Bitte wählen …')}</option>
@@ -1018,9 +1026,9 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
                   <option value="">{txt('Nicht zugewiesen')}</option>
                   {(projects.find(p => p.id === taskForm.project_id)?.members ?? [])
                     .map(m => m.profile)
-                    .filter((p): p is ProfileOption => !!p)
+                    .filter((p): p is ProfileOption => !!p && (!extern || zuweisbarFuerExterne(p.id, userId, extern)))
                     .sort((a, b) => a.full_name.localeCompare(b.full_name))
-                    .map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+                    .map(m => <option key={m.id} value={m.id}>{personMitHerkunft(m, txt)}</option>)}
                 </select>
               </div>
             )}
@@ -1080,7 +1088,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             </div>
           )}
           {/* Vertraulich — im eigenen Projekt sinnlos */}
-          {taskForm.project_id && !taskFormIstEigen && (
+          {taskForm.project_id && !taskFormIstEigen && !extern && (
             <label className="flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
               <input
                 type="checkbox"
