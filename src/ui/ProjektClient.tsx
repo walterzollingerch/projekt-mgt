@@ -22,6 +22,7 @@ import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
 import { neuePositionen, umEinsVerschoben, vergleicheReihenfolge } from '../logik/reihenfolge'
 import { planLesen, type ImportPlan } from '../logik/csvImport'
 import { einsetzen, machT, type Woerterbuch } from './texte'
+import { personMitHerkunft, zuweisbarFuerExterne, type ExternSicht } from './extern'
 
 interface ProfileOption {
   id: string
@@ -30,11 +31,16 @@ interface ProfileOption {
   /* Für die Firmen-Eingrenzung im Mitglieder-Dialog; optional, weil
      die Embeds auf `profiles` sie nicht mitladen */
   company_id?: string | null
+  /* Externes Konto (sql/modul/18) und für wen es arbeitet */
+  extern?: boolean | null
+  arbeitet_fuer?: string | null
 }
 
 interface MemberRow {
   id: string
   profile_id: string
+  /* Nur bei Externen wirksam: sieht alle nicht vertraulichen Aufgaben */
+  ganzes_projekt?: boolean
   profile: ProfileOption | null
 }
 
@@ -169,12 +175,18 @@ interface ProjektClientProps {
    *  ihr. Bewusst getrennt von `texte`: das Wörterbuch übersetzt
    *  Beschriftungen, die Sprache steuert erzeugte Inhalte. */
   sprache?: string
+  /** Gesetzt, wenn die angemeldete Person extern ist (sql/modul/18):
+   *  nur eigene Aufgaben, kein Umsortieren, Importieren, Verwalten. */
+  extern?: ExternSicht
+  /** Titel der Mutter-Tasks, die eine externe Person nicht öffnen darf
+   *  (`mutter_task_titel()`), nach Task-ID */
+  mutterTitel?: Record<string, string>
   /** Die App setzt den Rahmen selbst: keine eigene Breite und kein Innenabstand. */
   eingebettet?: boolean
 }
 
-const emptyTaskForm = { titel: '', beschreibung: '', assignee_id: '', due_date: '', wiederholung: '', folder_id: '', tag_ids: [] as string[], vertraulich: false }
-const emptyDetailForm = { ...emptyTaskForm, project_id: '' }
+const leeresTaskFormular = { titel: '', beschreibung: '', assignee_id: '', due_date: '', wiederholung: '', folder_id: '', tag_ids: [] as string[], vertraulich: false }
+const emptyDetailForm = { ...leeresTaskFormular, project_id: '' }
 
 // Tag-IDs einer Aufgabe
 function tagIdsVon(task: TaskRow): string[] {
@@ -294,7 +306,12 @@ function gespeicherteAnsicht(): Ansicht {
   }
 }
 
-export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, eingebettet = false }: ProjektClientProps) {
+export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, extern, mutterTitel = {}, eingebettet = false }: ProjektClientProps) {
+  // Externe Person in einem Firmenprojekt. In «Eigene Tasks» gelten
+  // für sie keine Grenzen — dort gehört ihr alles.
+  const externSicht = extern && !istPersoenlich(initialProject) ? extern : null
+  // Externe legen für sich an; interne entscheiden selbst
+  const emptyTaskForm = { ...leeresTaskFormular, assignee_id: externSicht ? userId : '' }
   const txt = machT(texte)
   // Farbnamen hier statt TAG_FARB_LABELS (logik/tags.ts): nur
   // txt() mit festem Text macht sie übersetzbar und für texte-pruefen sichtbar
@@ -550,6 +567,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
 
   const istMitglied = members.some(m => m.profile_id === userId)
   const darfTasksBearbeiten = isManager || istMitglied
+  // Ordner, Import, Screening, Ziehen und eigene Reihenfolge
+  const darfGestalten = darfTasksBearbeiten && !externSicht
 
 
   // Offene Tasks nach zuständiger Person: «Ich» zuerst, dann die
@@ -620,7 +639,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // «übergeben» — und nicht, solange ein Tag-Filter Aufgaben
   // ausblendet: «einen Platz nach oben» ginge dann an einer
   // unsichtbaren Aufgabe vorbei.
-  const reihenfolgeAktiv = boardSortierung === 'eigene' && darfTasksBearbeiten && sicht !== 'personen' && filterTags.size === 0
+  const reihenfolgeAktiv = boardSortierung === 'eigene' && darfGestalten && sicht !== 'personen' && filterTags.size === 0
 
   const titelRef = useRef<HTMLInputElement>(null)
 
@@ -1435,6 +1454,23 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     }
   }
 
+  const handleMemberSicht = async (profileId: string, ganzesProjekt: boolean) => {
+    setMemberError('')
+    setMemberBusyId(profileId)
+    const res = await fetch(`/api/aufgaben/projekte/${project.id}/mitglieder`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile_id: profileId, ganzes_projekt: ganzesProjekt }),
+    })
+    setMemberBusyId(null)
+    if (res.ok) {
+      setMembers(prev => prev.map(m => (m.profile_id === profileId ? { ...m, ganzes_projekt: ganzesProjekt } : m)))
+    } else {
+      const result = await res.json().catch(() => ({}))
+      setMemberError(result.error || txt('Die Sicht des Mitglieds konnte nicht gespeichert werden.'))
+    }
+  }
+
   // --- Projekt bearbeiten ---
   const handleSaveProject = async () => {
     setError('')
@@ -1462,6 +1498,24 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     .map(m => m.profile)
     .filter((p): p is ProfileOption => !!p)
     .sort((a, b) => a.full_name.localeCompare(b.full_name))
+
+  // Wer im Feld «Zuständig» zur Wahl steht. Hat jemand Internes die
+  // Aufgabe einer externen Person weitergegeben, bleibt der jetzige
+  // Name stehen — sonst zeigte das Feld fälschlich «Nicht zugewiesen».
+  const zustaendigeZurWahl = (task: TaskRow | null) => !externSicht
+    ? memberOptions
+    : memberOptions.filter(m => zuweisbarFuerExterne(m.id, userId, externSicht) || m.id === task?.assignee_id)
+
+  // Interne sollen merken, dass die Aufgabe das Haus verlässt
+  const externHinweis = (profilId: string) => {
+    const person = !externSicht && profilId ? memberOptions.find(m => m.id === profilId) : null
+    if (!person?.extern) return null
+    return (
+      <p className="text-xs text-amber-800">
+        {txt('{0} ist extern und sieht diese Aufgabe samt Notizen und Anhängen.', person.full_name)}
+      </p>
+    )
+  }
 
   // --- CSV-Import (Todoist-Projektvorlage) ---
 
@@ -1627,6 +1681,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     watchers.some(w => w.profile_id === userId)
   )
   const darfAbschirmen = darfVerwalten || detailBeteiligt
+  // Externe (sql/modul/18): Inhalt nur bei selbst erstellten Aufgaben,
+  // Status auch bei zugewiesenen, Notizen überall, wo sie beteiligt sind
+  const darfInhalt = !externSicht || detailTask?.created_by === userId
+  const darfStatus = darfInhalt || detailTask?.assignee_id === userId
 
   // Unter-Tasks des geöffneten Tasks (für Anzeige und Abschluss-Sperre)
   const detailKinder = detailTask ? tasks.filter(t => t.parent_task_id === detailTask.id) : []
@@ -1634,6 +1692,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const detailMutter = detailTask?.parent_task_id
     ? tasks.find(t => t.id === detailTask.parent_task_id) ?? null
     : null
+  const darfNotieren = darfTasksBearbeiten && (
+    !externSicht || detailBeteiligt || detailMutter?.assignee_id === userId || detailMutter?.created_by === userId
+  )
 
   // Zielprojekt beim Umhängen; wechselt dabei die Firma, gelten die
   // Tags dort nicht mehr
@@ -1645,7 +1706,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Ziele beim Umhängen. «Eigene Tasks» steht nur Beteiligten und
   // der Projektverwaltung offen — dort sieht die Aufgabe sonst
   // niemand mehr, auch kein Administrator (sql/modul/14).
-  const detailMoveZiele = moveProjekte.filter(p =>
+  const detailMoveZiele = externSicht ? [] : moveProjekte.filter(p =>
     darfAbschirmen || !istPersoenlich(p) || p.id === detailTask?.project_id
   )
 
@@ -1697,7 +1758,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     // eigenen Reihenfolge lässt sich jede offene Aufgabe ziehen, um sie
     // umzusortieren. Auf Touch-Geräten gibt es kein Ziehen — dort
     // bleiben das Feld «Ordner» im Aufgaben-Dialog und die Pfeile.
-    const ziehbar = darfTasksBearbeiten && task.status === 'offen'
+    const ziehbar = darfGestalten && task.status === 'offen'
       && (reihenfolgeAktiv || (folders.length > 0 && !task.parent_task_id))
     return (
     <div
@@ -1823,7 +1884,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     // weil Firefox Schaltflächen nicht ziehen lässt.
     // Im Ordner-Board nur Mutter-Tasks — Unter-Tasks folgen ihrem
     // Ordner; in der eigenen Reihenfolge auch sie, zum Umsortieren
-    const ziehbar = darfTasksBearbeiten && task.status === 'offen' && (!ordnerBoard || !task.parent_task_id || reihenfolgeAktiv)
+    const ziehbar = darfGestalten && task.status === 'offen' && (!ordnerBoard || !task.parent_task_id || reihenfolgeAktiv)
     return (
       <div
         key={task.id}
@@ -1854,6 +1915,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             <CornerDownRight size={11} className="shrink-0" />
             <span className="truncate">{mutter.titel}</span>
             <span className="shrink-0">· {personVon(mutter)}</span>
+          </div>
+        )}
+        {!mutter && task.parent_task_id && mutterTitel[task.parent_task_id] && (
+          <div className="flex items-center gap-1 text-[11px] text-gray-400 min-w-0">
+            <CornerDownRight size={11} className="shrink-0" />
+            <span className="truncate">{mutterTitel[task.parent_task_id]}</span>
           </div>
         )}
         <div className="font-medium text-sm text-gray-800 line-clamp-3">{task.titel}</div>
@@ -1966,7 +2033,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               </Button>
             </>
           )}
-          {darfTasksBearbeiten && (
+          {darfGestalten && (
             <Button variant="outline" size="sm" className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap" onClick={() => oeffneOrdnerVerwaltung()}>
               <FolderTree size={14} /> {txt('Ordner ({0})', folders.length)}
             </Button>
@@ -1981,12 +2048,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <Tags size={14} /> {txt('Tags ({0})', tags.length)}
             </Button>
           )}
-          {darfTasksBearbeiten && (
+          {darfGestalten && (
             <Button variant="outline" size="sm" className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap" onClick={oeffneImport}>
               <FileUp size={14} /> {txt('Import')}
             </Button>
           )}
-          {darfTasksBearbeiten && screening && (
+          {darfGestalten && screening && (
             <Button variant="outline" size="sm" className="flex-1 sm:flex-none py-2.5 sm:py-1.5 whitespace-nowrap" onClick={() => setScreeningOpen(true)}>
               <Sparkles size={14} /> {txt('Screening')}
             </Button>
@@ -2004,7 +2071,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         <div className="flex flex-wrap items-center gap-1.5 mb-6 text-xs text-gray-500">
           <Users size={13} />
           {memberOptions.map(m => (
-            <span key={m.id} className="bg-gray-100 rounded-full px-2 py-0.5">{m.full_name}</span>
+            <span key={m.id} className="bg-gray-100 rounded-full px-2 py-0.5">{personMitHerkunft(m, txt)}</span>
           ))}
         </div>
       )}
@@ -2100,7 +2167,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       )}
 
       {/* Eigene Reihenfolge: wie man sie ändert — oder warum gerade nicht */}
-      {tab === 'offen' && boardSortierung === 'eigene' && darfTasksBearbeiten && sicht !== 'personen' && (
+      {tab === 'offen' && boardSortierung === 'eigene' && darfGestalten && sicht !== 'personen' && (
         <p className="mb-3 text-xs text-gray-500">
           {filterTags.size > 0
             ? txt('Zum Umsortieren den Tag-Filter zurücksetzen.')
@@ -2160,7 +2227,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     <span className="shrink-0 text-xs text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">
                       {spalte.eintraege.length}
                     </span>
-                    {darfTasksBearbeiten && (
+                    {darfTasksBearbeiten && (!externSicht || zuweisbarFuerExterne(spalte.id, userId, externSicht)) && (
                       <button
                         title={spalte.id ? txt('Aufgabe für {0} anlegen', spalte.name) : txt('Aufgabe ohne Zuständige:n anlegen')}
                         onClick={() => {
@@ -2247,7 +2314,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         >
                           <Plus size={16} />
                         </button>
-                        {folder && (
+                        {folder && darfGestalten && (
                           <button
                             title={txt('Spalte bearbeiten (Name, Farbe)')}
                             onClick={() => oeffneOrdnerVerwaltung(folder)}
@@ -2268,7 +2335,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               )
             })}
             {/* Neue Spalte = neuer Ordner */}
-            {darfTasksBearbeiten && (
+            {darfGestalten && (
               <button
                 type="button"
                 onClick={() => oeffneOrdnerVerwaltung()}
@@ -2464,9 +2531,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                 >
                   <option value="">{txt('Nicht zugewiesen')}</option>
-                  {memberOptions.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+                  {zustaendigeZurWahl(null).map(m => <option key={m.id} value={m.id}>{personMitHerkunft(m, txt)}</option>)}
                 </select>
               )}
+              {externHinweis(taskForm.assignee_id)}
             </div>
             <Input
               label={txt('Fertigstellungsdatum')}
@@ -2511,7 +2579,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               {txt('Der Unter-Task liegt im Ordner «{0}» des Mutter-Tasks.', folders.find(f => f.id === subtaskParent.folder_id)?.name ?? txt('Unbekannt'))}
             </p>
           )}
-          {tags.length === 0 && !istEigenesProjekt && (
+          {tags.length === 0 && !istEigenesProjekt && !externSicht && (
             <p className="text-xs text-gray-500">
               {txt('Für diese Firma gibt es noch keine Tags. Anlegen kann sie die Projektverwaltung (Knopf «Tags» im Projekt); zuweisen kann sie danach jedes Projektmitglied.')}
             </p>
@@ -2533,7 +2601,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   {txt('Vertraulich wie der Mutter-Task — sichtbar nur für die Beteiligten des Mutter-Tasks und dieses Unter-Tasks.')}
                 </p>
               )
-            : vertraulichSchalter(taskForm.vertraulich, an => setTaskForm(f => ({ ...f, vertraulich: an }))))}
+            : !externSicht && vertraulichSchalter(taskForm.vertraulich, an => setTaskForm(f => ({ ...f, vertraulich: an }))))}
         </div>
       </Modal>
 
@@ -2554,7 +2622,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   <Trash2 size={14} /> {txt('Löschen')}
                 </Button>
               )}
-              {detailTask.status === 'offen' ? (
+              {!darfStatus ? null : detailTask.status === 'offen' ? (
                 <>
                   <Button
                     variant="secondary"
@@ -2565,7 +2633,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   >
                     <CheckCircle2 size={15} />{txt('Schliessen')}<span className="hidden sm:inline">&nbsp;{txt('& archivieren')}</span>
                   </Button>
-                  <Button onClick={handleSaveDetail} loading={loading}>{txt('Speichern')}</Button>
+                  {darfInhalt && <Button onClick={handleSaveDetail} loading={loading}>{txt('Speichern')}</Button>}
                 </>
               ) : (
                 <Button variant="secondary" onClick={handleReactivate} loading={loading}>
@@ -2579,7 +2647,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         {detailTask && (
           <div
             className="flex flex-col gap-4"
-            onKeyDown={detailTask.status === 'offen' ? enterSpeichert(handleSaveDetail, loading || noteSaving !== '') : undefined}
+            onKeyDown={detailTask.status === 'offen' && darfInhalt ? enterSpeichert(handleSaveDetail, loading || noteSaving !== '') : undefined}
           >
             {error && <p className="text-sm text-red-600">{error}</p>}
             {detailTask.vertraulich && (
@@ -2599,12 +2667,18 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 {txt('Unter-Task von «{0}»', detailMutter.titel)}
               </button>
             )}
+            {/* Den Mutter-Task sieht diese Person nicht — nur seinen Titel */}
+            {!detailMutter && detailTask.parent_task_id && mutterTitel[detailTask.parent_task_id] && (
+              <p className="self-start text-xs text-gray-600 bg-gray-100 rounded-full px-2.5 py-1">
+                {txt('Unter-Task von «{0}»', mutterTitel[detailTask.parent_task_id])}
+              </p>
+            )}
             {detailOffeneKinder > 0 && detailTask.status === 'offen' && (
               <p className="text-xs text-amber-700 bg-amber-50 rounded-md px-3 py-2">
                 {txt('Dieser Task kann erst geschlossen werden, wenn alle Unter-Tasks geschlossen sind ({0} noch offen).', detailOffeneKinder)}
               </p>
             )}
-            {detailTask.status === 'offen' ? (
+            {detailTask.status === 'offen' && darfInhalt ? (
               <>
                 <Input
                   label={txt('Titel *')}
@@ -2636,9 +2710,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                         className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                       >
                         <option value="">{txt('Nicht zugewiesen')}</option>
-                        {memberOptions.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+                        {zustaendigeZurWahl(detailTask).map(m => <option key={m.id} value={m.id}>{personMitHerkunft(m, txt)}</option>)}
                       </select>
                     )}
+                    {externHinweis(detailForm.assignee_id)}
                   </div>
                   <Input
                     label={txt('Fertigstellungsdatum')}
@@ -2689,7 +2764,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     {txt('Ordner: «{0}» — Unter-Tasks folgen dem Ordner des Mutter-Tasks.', folders.find(f => f.id === detailTask.folder_id)?.name ?? txt('Unbekannt'))}
                   </p>
                 )}
-                {tags.length === 0 && !istEigenesProjekt && (
+                {tags.length === 0 && !istEigenesProjekt && !externSicht && (
                   <p className="text-xs text-gray-500">
                     {txt('Für diese Firma gibt es noch keine Tags. Anlegen kann sie die Projektverwaltung (Knopf «Tags» im Projekt); zuweisen kann sie danach jedes Projektmitglied.')}
                   </p>
@@ -2746,7 +2821,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     )}
                   </div>
                 )}
-                {!istEigenesProjekt && !detailTask.parent_task_id &&
+                {!istEigenesProjekt && !externSicht && !detailTask.parent_task_id &&
                   (darfAbschirmen || detailTask.vertraulich) &&
                   vertraulichSchalter(detailForm.vertraulich, an => setDetailForm(f => ({ ...f, vertraulich: an })), detailKinder.length > 0)}
               </>
@@ -2773,13 +2848,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             )}
 
             {/* Unter-Tasks (nur bei Mutter-Tasks) */}
-            {!detailTask.parent_task_id && (detailKinder.length > 0 || (darfTasksBearbeiten && detailTask.status === 'offen')) && (
+            {!detailTask.parent_task_id && (detailKinder.length > 0 || (darfNotieren && detailTask.status === 'offen')) && (
               <div className="border-t border-gray-100 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <h4 className="text-sm font-semibold text-gray-700">
                     {txt('Unter-Tasks')}{detailKinder.length > 0 && txt(' ({0}/{1} erledigt)', detailKinder.length - detailOffeneKinder, detailKinder.length)}
                   </h4>
-                  {darfTasksBearbeiten && detailTask.status === 'offen' && (
+                  {darfNotieren && detailTask.status === 'offen' && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -2849,7 +2924,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     {watchers.filter(w => w.profile_id !== detailTask.assignee_id && w.profile_id !== detailTask.created_by).map(w => (
                       <span key={w.profile_id} className="inline-flex items-center gap-1 bg-[var(--pm-akzent-hell,#eaf2f8)] text-[var(--pm-akzent,#1a5276)] rounded-full pl-2 pr-1 py-0.5">
                         {w.profile?.full_name ?? txt('Unbekannt')}
-                        {darfTasksBearbeiten && darfAbschirmen && (
+                        {darfTasksBearbeiten && darfAbschirmen && (!externSicht || w.profile_id === userId) && (
                           <button
                             type="button"
                             title={txt('Nicht mehr informieren')}
@@ -2888,7 +2963,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   </div>
                 ))}
               </div>
-              {darfTasksBearbeiten && (
+              {darfNotieren && (
                 <div className="flex flex-col gap-2 mt-3">
                   <textarea
                     value={noteText}
@@ -2905,7 +2980,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                     placeholder={txt('Notiz hinzufügen …')}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
                   />
-                  {notizAngefangen && detailTask.status === 'offen' && (
+                  {notizAngefangen && detailTask.status === 'offen' && darfInhalt && (
                     <p className="text-xs text-gray-500">{txt('Wird auch mit «Speichern» angefügt.')}</p>
                   )}
                   <div className="flex flex-wrap items-center gap-2">
@@ -2948,10 +3023,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       >
                         <option value="">{txt('Person informieren …')}</option>
                         {memberOptions
-                          .filter(m => m.id !== userId && m.id !== detailTask.assignee_id && m.id !== detailTask.created_by && !watchers.some(w => w.profile_id === m.id))
-                          .map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+                          // Externe holen nur interne Personen dazu
+                          .filter(m => !(externSicht && m.extern) && m.id !== userId && m.id !== detailTask.assignee_id && m.id !== detailTask.created_by && !watchers.some(w => w.profile_id === m.id))
+                          .map(m => <option key={m.id} value={m.id}>{personMitHerkunft(m, txt)}</option>)}
                       </select>
                     )}
+                    {externHinweis(informId)}
                     {/* Auf dem Handy untereinander — wie in der
                         Modal-Fusszeile steht die weitergehende
                         Aktion zuletzt und damit unten */}
@@ -2968,7 +3045,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                       {/* Schlussnotiz — der häufige Fall: die letzte
                           Notiz erledigt die Aufgabe gleich mit. Eine
                           einzige Mail meldet beides. */}
-                      {detailTask.status === 'offen' && (
+                      {detailTask.status === 'offen' && darfStatus && (
                         <Button
                           variant="secondary"
                           size="sm"
@@ -3273,8 +3350,20 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {members.map(m => (
             <div key={m.profile_id} className="flex items-center gap-2 px-3 py-2 text-sm">
               <div className="min-w-0 flex-1">
-                <div className="text-gray-800 truncate">{m.profile?.full_name ?? txt('Unbekannt')}</div>
+                <div className="text-gray-800 truncate">{m.profile ? personMitHerkunft(m.profile, txt) : txt('Unbekannt')}</div>
                 <div className="text-gray-400 text-xs truncate">{m.profile?.email}</div>
+                {m.profile?.extern && (
+                  <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!m.ganzes_projekt}
+                      disabled={memberBusyId === m.profile_id}
+                      onChange={e => handleMemberSicht(m.profile_id, e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[var(--pm-akzent,#1a5276)]"
+                    />
+                    {txt('Sieht das ganze Projekt, nicht nur eigene Aufgaben')}
+                  </label>
+                )}
               </div>
               <Button
                 variant="ghost"
@@ -3297,7 +3386,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {gefiltert.map(p => (
             <div key={p.id} className="flex items-center gap-2 px-3 py-2 text-sm">
               <div className="min-w-0 flex-1">
-                <div className="text-gray-800 truncate">{p.full_name}</div>
+                <div className="text-gray-800 truncate">{personMitHerkunft(p, txt)}</div>
                 <div className="text-gray-400 text-xs truncate">{p.email}</div>
               </div>
               <Button

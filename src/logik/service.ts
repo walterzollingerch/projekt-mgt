@@ -1,6 +1,6 @@
 import type { Db, Result } from '../typen'
 import { istTagFarbe, type TagFarbe } from './tags'
-import { hostLesen } from '../host'
+import { hostLesen, type HostPerson } from '../host'
 import { machT } from '../texte'
 import { hatFaelligkeit } from './faelligkeit'
 import { alsPosition, neuePositionen, MAX_GRUPPE } from './reihenfolge'
@@ -77,10 +77,35 @@ function fertigstellungsdatum(wert: unknown): string | null | undefined {
 }
 const WIEDERHOLUNGEN: Wiederholung[] = ['woechentlich', 'monatlich', 'jaehrlich']
 
-interface Empfaenger {
-  id: string
-  full_name: string
-  email: string
+/** Name und Adresse nachschlagen — über die App (`host.personen`), sonst im Verzeichnis */
+async function personenLaden(supabase: Db, ids: (string | null | undefined)[]): Promise<HostPerson[]> {
+  const gesucht = [...new Set(ids.filter((id): id is string => !!id))]
+  if (gesucht.length === 0) return []
+  const { personen } = hostLesen()
+  if (personen) {
+    try {
+      return await personen(gesucht)
+    } catch (fehler) {
+      console.error('Personen für Benachrichtigungen nicht ladbar, nehme das Verzeichnis:', fehler)
+    }
+  }
+  const { data, error } = await supabase.from('mitarbeiter_verzeichnis').select('id, full_name, email').in('id', gesucht)
+  if (error) console.error('Personen für Benachrichtigungen nicht ladbar:', error)
+  return data ?? []
+}
+
+/**
+ * Wer zu einer Aufgabe dieses Projekts eine Mail bekommt. Externe, die
+ * nicht (mehr) Mitglied sind, fallen weg: Sie sehen die Aufgabe nicht,
+ * also soll auch keine Mail Titel oder Notiz verraten.
+ */
+async function empfaengerLaden(supabase: Db, projectId: string, ids: (string | null | undefined)[]): Promise<HostPerson[]> {
+  const personen = (await personenLaden(supabase, ids)).filter(p => !!p.email)
+  const externe = personen.filter(p => p.extern).map(p => p.id)
+  if (externe.length === 0) return personen
+  const { data } = await supabase.from('project_members').select('profile_id').eq('project_id', projectId).in('profile_id', externe)
+  const mitglied = new Set((data ?? []).map(m => m.profile_id))
+  return personen.filter(p => !p.extern || mitglied.has(p.id))
 }
 
 interface Akteur {
@@ -94,7 +119,7 @@ interface Akteur {
 // als Reply-To, damit Antworten bei dieser Person landen und nicht im
 // Sammelpostfach
 async function akteurVon(supabase: Db, userId: string, fallback: string): Promise<Akteur> {
-  const { data } = await supabase.from('mitarbeiter_verzeichnis').select('full_name, email').eq('id', userId).single()
+  const [data] = await personenLaden(supabase, [userId])
   return { name: data?.full_name ?? fallback, email: data?.email ?? null }
 }
 
@@ -178,11 +203,11 @@ export async function createProject(supabase: Db, userId: string, input: CreateP
     // eingefroren, nicht awaitete Promises laufen sonst nie.
     const empfaengerIds = rows.map(r => r.profile_id).filter(pid => pid !== userId)
     if (empfaengerIds.length > 0) {
-      const [{ data: empfaenger }, akteur] = await Promise.all([
-        supabase.from('mitarbeiter_verzeichnis').select('id, full_name, email').in('id', empfaengerIds),
+      const [empfaenger, akteur] = await Promise.all([
+        empfaengerLaden(supabase, project.id, empfaengerIds),
         akteurVon(supabase, userId, txt('Ein Projektverwalter')),
       ])
-      await Promise.allSettled((empfaenger ?? []).map(p =>
+      await Promise.allSettled(empfaenger.map(p =>
         sendMemberAddedMail({
           to: p.email,
           empfaengerName: p.full_name,
@@ -300,6 +325,25 @@ export async function addProjectMember(supabase: Db, userId: string, projectId: 
   }
 
   return done({ member })
+}
+
+/**
+ * Schalter «sieht das ganze Projekt» eines externen Mitglieds
+ * (sql/modul/18). Ob die handelnde Person das darf und ob das Mitglied
+ * extern ist, prüft die Datenbankfunktion.
+ */
+export async function setMemberSicht(supabase: Db, projectId: string, profileId: unknown, ganzesProjekt: unknown) {
+  if (!profileId || typeof profileId !== 'string' || !UUID_RE.test(profileId))
+    return fail(400, 'Ungültige Profil-ID.')
+  if (typeof ganzesProjekt !== 'boolean') return fail(400, 'Ungültiger Wert für «ganzes Projekt».')
+  const { data, error } = await supabase.rpc('projektmitglied_sicht_setzen', {
+    p_project_id: projectId,
+    p_profil: profileId,
+    p_ganzes_projekt: ganzesProjekt,
+  })
+  if (error || !data)
+    return fail(error?.code === '42501' ? 403 : 400, 'Die Sicht des Mitglieds konnte nicht gespeichert werden.')
+  return done({ ganzes_projekt: ganzesProjekt })
 }
 
 // Mitglied entfernen; informiert die betroffene Person per Mail.
@@ -732,7 +776,7 @@ export async function createTask(
     // deutsch formuliert — direkt durchreichen
     const msg = error?.message.includes('Mitglied')
       ? txt('Der Zuständige muss zuerst dem Projekt als Mitglied zugefügt werden.')
-      : error && /Unter-Task|Mutter-Task|Ordner/.test(error.message)
+      : error && /Unter-Task|Mutter-Task|Ordner|Externe/.test(error.message)
         ? error.message.replace(/^.*?:\s*/, '')
         : txt('Task konnte nicht angelegt werden.')
     return fail(400, msg)
@@ -749,12 +793,15 @@ export async function createTask(
   // Zuweisungs-Mail. Awaited — auf Vercel wird die Function nach der
   // Response eingefroren, nicht awaitete Promises laufen sonst nie.
   // Fehler fängt die Mail-Funktion intern ab.
-  if (!optionen.ohneMail && task.assignee && task.assignee.id !== userId) {
+  const [zustaendig] = !optionen.ohneMail && task.assignee_id !== userId
+    ? await empfaengerLaden(supabase, task.project_id, [task.assignee_id])
+    : []
+  if (zustaendig) {
     const akteur = await akteurVon(supabase, userId, txt('Ein Teammitglied'))
     await sendTaskAssignedMail({
-      to: task.assignee.email,
-      empfaengerName: task.assignee.full_name,
-      empfaengerId: task.assignee.id,
+      to: zustaendig.email,
+      empfaengerName: zustaendig.full_name,
+      empfaengerId: zustaendig.id,
       taskTitel: task.titel,
       projektName: task.project?.name ?? '',
       dueDate: task.due_date,
@@ -810,7 +857,7 @@ export async function updateTask(
   // Bisherigen Stand laden (für Änderungs-Diff, Umhängen und Mails)
   const { data: current } = await supabase
     .from('tasks')
-    .select('id, titel, due_date, wiederholung, assignee_id, status, project_id, parent_task_id, vertraulich, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email)')
+    .select('id, titel, due_date, wiederholung, assignee_id, status, project_id, parent_task_id, vertraulich')
     .eq('id', id)
     .single()
   if (!current) return fail(404, 'Task nicht gefunden.')
@@ -1029,7 +1076,7 @@ export async function updateTask(
     // formuliert — direkt durchreichen
     const msg = error?.message.includes('Mitglied zugefügt') || error?.message.includes('Mitglied werden')
       ? txt('Der Zuständige muss zuerst dem Projekt als Mitglied zugefügt werden.')
-      : error && /Unter-Task|Mutter-Task|Ordner|Beteiligte|erstellt hat/.test(error.message)
+      : error && /Unter-Task|Mutter-Task|Ordner|Beteiligte|erstellt hat|Externe/.test(error.message)
         ? error.message.replace(/^.*?:\s*/, '')
         : txt('Task konnte nicht gespeichert werden.')
     return fail(400, msg)
@@ -1202,10 +1249,7 @@ export async function updateTask(
           (pid): pid is string => !!pid && pid !== userId
         )
       )]
-      const { data: profile } = empfaengerIds.length > 0
-        ? await supabase.from('mitarbeiter_verzeichnis').select('id, full_name, email').in('id', empfaengerIds)
-        : { data: [] }
-      const empfaenger = (profile ?? []) as unknown as Empfaenger[]
+      const empfaenger = await empfaengerLaden(supabase, task.project_id, empfaengerIds)
       await Promise.allSettled(empfaenger.map(p =>
         sendTaskClosedMail({
           to: p.email,
@@ -1223,11 +1267,14 @@ export async function updateTask(
 
     // Folge-Task eines wiederkehrenden Tasks: Verantwortlichen
     // über die neue Aufgabe informieren
-    if (folgeTask?.assignee && folgeTask.assignee.id !== userId) {
+    const [folgeZustaendig] = folgeTask && folgeTask.assignee_id !== userId
+      ? await empfaengerLaden(supabase, folgeTask.project_id, [folgeTask.assignee_id])
+      : []
+    if (folgeTask && folgeZustaendig) {
       await sendTaskAssignedMail({
-        to: folgeTask.assignee.email,
-        empfaengerName: folgeTask.assignee.full_name,
-        empfaengerId: folgeTask.assignee.id,
+        to: folgeZustaendig.email,
+        empfaengerName: folgeZustaendig.full_name,
+        empfaengerId: folgeZustaendig.id,
         taskTitel: folgeTask.titel,
         projektName,
         dueDate: folgeTask.due_date,
@@ -1241,15 +1288,21 @@ export async function updateTask(
 
   if (!optionen.ohneMail && (assigneeChanged || aenderungen.length > 0)) {
     const akteur = await akteurVon(supabase, userId, txt('Ein Teammitglied'))
-    const oldAssignee = current.assignee as unknown as Empfaenger | null
+    // Beim Umhängen zählt für die bisherige Person das alte Projekt
+    const [[neuZustaendig], [oldAssignee]] = await Promise.all([
+      task.assignee_id !== userId ? empfaengerLaden(supabase, task.project_id, [task.assignee_id]) : [],
+      assigneeChanged && current.assignee_id !== userId
+        ? empfaengerLaden(supabase, current.project_id, [current.assignee_id])
+        : [],
+    ])
 
     if (assigneeChanged) {
       // Neuer Verantwortlicher erhält die Zuweisungs-Mail …
-      if (task.assignee && task.assignee.id !== userId) {
+      if (neuZustaendig) {
         await sendTaskAssignedMail({
-          to: task.assignee.email,
-          empfaengerName: task.assignee.full_name,
-          empfaengerId: task.assignee.id,
+          to: neuZustaendig.email,
+          empfaengerName: neuZustaendig.full_name,
+          empfaengerId: neuZustaendig.id,
           taskTitel: task.titel,
           projektName,
           dueDate: task.due_date,
@@ -1260,7 +1313,7 @@ export async function updateTask(
         })
       }
       // … der bisherige die Abgabe-Mail
-      if (oldAssignee && oldAssignee.id !== userId) {
+      if (oldAssignee) {
         await sendTaskUnassignedMail({
           to: oldAssignee.email,
           empfaengerName: oldAssignee.full_name,
@@ -1272,12 +1325,12 @@ export async function updateTask(
           vertraulich: task.vertraulich,
         })
       }
-    } else if (aenderungen.length > 0 && task.assignee && task.assignee.id !== userId) {
+    } else if (aenderungen.length > 0 && neuZustaendig) {
       // Verantwortlicher bleibt gleich → Änderungs-Mail
       await sendTaskChangedMail({
-        to: task.assignee.email,
-        empfaengerName: task.assignee.full_name,
-        empfaengerId: task.assignee.id,
+        to: neuZustaendig.email,
+        empfaengerName: neuZustaendig.full_name,
+        empfaengerId: neuZustaendig.id,
         taskTitel: current.titel,
         projektName,
         aenderungen,
@@ -1409,30 +1462,25 @@ export async function addTaskNote(
   const [{ data: task }, { data: watchers }, akteur] = await Promise.all([
     supabase
       .from('tasks')
-      .select('id, titel, project_id, vertraulich, project:projects(name), assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), ersteller:mitarbeiter_verzeichnis!tasks_created_by_fkey(id, full_name, email)')
+      .select('id, titel, project_id, vertraulich, assignee_id, created_by, project:projects(name)')
       .eq('id', id)
       .single(),
     supabase
       .from('task_watchers')
-      .select('profile:mitarbeiter_verzeichnis!task_watchers_profile_id_fkey(id, full_name, email)')
+      .select('profile_id')
       .eq('task_id', id),
     akteurVon(supabase, userId, txt('Ein Teammitglied')),
   ])
 
   // Der Verantwortliche und der Ersteller der Aufgabe werden bei jeder
   // Notiz informiert, dazu die Beobachter; der Autor der Notiz nie
-  const kandidaten: (Empfaenger | null)[] = [
-    (task?.assignee as unknown as Empfaenger | null) ?? null,
-    (task?.ersteller as unknown as Empfaenger | null) ?? null,
-    ...(watchers ?? []).map(w => w.profile as unknown as Empfaenger | null),
-  ]
-  const empfaenger = [
-    ...new Map(
-      kandidaten
-        .filter((p): p is Empfaenger => !!p && p.id !== userId)
-        .map(p => [p.id, p])
-    ).values(),
-  ]
+  const empfaenger = task
+    ? await empfaengerLaden(
+        supabase,
+        task.project_id,
+        [task.assignee_id, task.created_by, ...(watchers ?? []).map(w => w.profile_id)].filter(pid => pid !== userId)
+      )
+    : []
 
   if (task && empfaenger.length > 0) {
     // Datei-Anhang aus dem Storage laden (falls vorhanden und nicht zu gross)

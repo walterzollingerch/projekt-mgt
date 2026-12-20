@@ -19,6 +19,15 @@
 
 import { machT, type T, type Woerterbuch } from './texte'
 
+/** Eine Person, wie die Benachrichtigungen sie brauchen */
+export interface HostPerson {
+  id: string
+  full_name: string
+  email: string
+  /** Externes Konto (sql/modul/18): bekommt nur Mails zu Projekten, in denen es noch Mitglied ist */
+  extern?: boolean
+}
+
 export interface ProjektMgtHost {
   /** Basis-Adresse für Links in Benachrichtigungen, OHNE Schrägstrich am Ende */
   appUrl: string
@@ -74,6 +83,17 @@ export interface ProjektMgtHost {
    * Komponenten diese serverseitige Konfiguration nicht kennen.
    */
   mails?: boolean
+
+  /**
+   * Name und Adresse für Benachrichtigungen. Fehlt der Eintrag, liest
+   * das Modul `mitarbeiter_verzeichnis` mit den Rechten der handelnden
+   * Person. Eine App mit externen Konten MUSS ihn setzen: Externe sehen
+   * dort keine Mailadressen, ihre Notiz erreichte sonst niemanden.
+   *
+   * Läuft nur auf dem Server und gibt nichts an den Browser weiter.
+   * Gesperrte und abgelaufene Konten lässt die App weg.
+   */
+  personen?: (profileIds: string[]) => Promise<HostPerson[]>
 
   /**
    * Überschreibungen einzelner Texte auf dem Server (`t()`), für eine
