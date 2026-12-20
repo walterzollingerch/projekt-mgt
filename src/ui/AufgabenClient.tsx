@@ -113,7 +113,7 @@ interface AufgabenClientProps {
 const emptyProjektForm = { name: '', company_id: '', beschreibung: '', member_ids: [] as string[] }
 const emptyTaskForm = { project_id: '', titel: '', beschreibung: '', assignee_id: '', due_date: '', wiederholung: '', folder_id: '', tag_ids: [] as string[], vertraulich: false }
 
-const SUCHE_SELECT = 'id, titel, beschreibung, due_date, status, project_id, assignee_id, parent_task_id, folder_id, vertraulich, assignee:profiles!tasks_assignee_id_fkey(id, full_name), project:projects(id, name), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))'
+const SUCHE_SELECT = 'id, titel, beschreibung, due_date, status, project_id, assignee_id, parent_task_id, folder_id, vertraulich, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name), project:projects(id, name), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))'
 
 // Aufgaben ohne Fälligkeitsdatum gelten als fällig: sie stehen in
 // JEDEM dieser Filter, als eigene Gruppe zuoberst. «ohne» zeigt nur sie.

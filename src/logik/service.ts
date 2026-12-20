@@ -52,8 +52,13 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 // liefert sie in derselben Form, die auch die Seiten-Selects nutzen
 export const TAG_EMBED = 'tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))'
 
+// Personen immer über `mitarbeiter_verzeichnis`, nie über `profiles`:
+// Die Gastgeber-App darf fremde Profilzeilen sperren (das Portal tut es
+// seit dem 17.11.2026), dann kommt das Embed leer zurück — und ohne
+// zuständige Person ging bis v1.32.0 still keine Mail an sie hinaus.
+// `werkzeug/rechte-pruefen.sh` bricht ab, wenn es wieder vorkommt.
 export const TASK_SELECT =
-  `*, assignee:profiles!tasks_assignee_id_fkey(id, full_name, email), project:projects(id, name, company_id), ${TAG_EMBED}`
+  `*, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), project:projects(id, name, company_id), ${TAG_EMBED}`
 
 // Resend-Limit ist 40 MB pro Mail — wir bleiben deutlich darunter
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -805,7 +810,7 @@ export async function updateTask(
   // Bisherigen Stand laden (für Änderungs-Diff, Umhängen und Mails)
   const { data: current } = await supabase
     .from('tasks')
-    .select('id, titel, due_date, wiederholung, assignee_id, status, project_id, parent_task_id, vertraulich, assignee:profiles!tasks_assignee_id_fkey(id, full_name, email)')
+    .select('id, titel, due_date, wiederholung, assignee_id, status, project_id, parent_task_id, vertraulich, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email)')
     .eq('id', id)
     .single()
   if (!current) return fail(404, 'Task nicht gefunden.')
@@ -1347,7 +1352,7 @@ export async function addTaskNote(
       file_path: (file_path as string) || null,
       file_name: file_path ? (file_name as string) : null,
     })
-    .select('*, author:profiles!task_notes_author_id_fkey(id, full_name)')
+    .select('*, author:mitarbeiter_verzeichnis!task_notes_author_id_fkey(id, full_name)')
     .single()
 
   if (error || !note) return fail(400, 'Notiz konnte nicht gespeichert werden.')
@@ -1404,12 +1409,12 @@ export async function addTaskNote(
   const [{ data: task }, { data: watchers }, akteur] = await Promise.all([
     supabase
       .from('tasks')
-      .select('id, titel, project_id, vertraulich, project:projects(name), assignee:profiles!tasks_assignee_id_fkey(id, full_name, email), ersteller:profiles!tasks_created_by_fkey(id, full_name, email)')
+      .select('id, titel, project_id, vertraulich, project:projects(name), assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), ersteller:mitarbeiter_verzeichnis!tasks_created_by_fkey(id, full_name, email)')
       .eq('id', id)
       .single(),
     supabase
       .from('task_watchers')
-      .select('profile:profiles!task_watchers_profile_id_fkey(id, full_name, email)')
+      .select('profile:mitarbeiter_verzeichnis!task_watchers_profile_id_fkey(id, full_name, email)')
       .eq('task_id', id),
     akteurVon(supabase, userId, txt('Ein Teammitglied')),
   ])
