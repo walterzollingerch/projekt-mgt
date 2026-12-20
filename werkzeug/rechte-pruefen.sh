@@ -16,6 +16,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+echo "▶ Personen kommen aus dem Verzeichnis, nicht aus profiles"
+if grep -rnE "profiles!" src --include='*.ts' --include='*.tsx' | grep -v '^src/mcp/'; then
+  echo "✗ Embed über profiles: Gesperrte Profilzeilen kommen leer zurück, Mails fallen still aus." >&2
+  exit 1
+fi
+
 NAME=projekt-mgt-rechte
 BILD=${POSTGRES_BILD:-postgres:17-alpine}
 

@@ -103,7 +103,7 @@ export async function kontextLaden(supabase: Db, projektId: string): Promise<Scr
       supabase
         .from('tasks')
         .select(
-          'id, titel, beschreibung, due_date, parent_task_id, assignee:profiles!tasks_assignee_id_fkey(id, full_name), ordner:project_folders(name), tags:task_tag_zuordnungen(tag:task_tags(name))'
+          'id, titel, beschreibung, due_date, parent_task_id, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name), ordner:project_folders(name), tags:task_tag_zuordnungen(tag:task_tags(name))'
         )
         .eq('project_id', projektId)
         .eq('status', 'offen')
@@ -111,7 +111,7 @@ export async function kontextLaden(supabase: Db, projektId: string): Promise<Scr
         .limit(MAX_KONTEXT_TASKS + 1),
       supabase
         .from('project_members')
-        .select('profile:profiles!project_members_profile_id_fkey(id, full_name)')
+        .select('profile:mitarbeiter_verzeichnis!project_members_profile_id_fkey(id, full_name)')
         .eq('project_id', projektId),
       supabase.from('project_folders').select('id, name').eq('project_id', projektId).order('position'),
       projekt.company_id

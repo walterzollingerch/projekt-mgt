@@ -457,12 +457,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     Promise.all([
       supabase
         .from('task_notes')
-        .select('id, text, file_path, file_name, created_at, author:profiles!task_notes_author_id_fkey(id, full_name)')
+        .select('id, text, file_path, file_name, created_at, author:mitarbeiter_verzeichnis!task_notes_author_id_fkey(id, full_name)')
         .eq('task_id', detailTask.id)
         .order('created_at', { ascending: true }),
       supabase
         .from('task_watchers')
-        .select('profile_id, profile:profiles!task_watchers_profile_id_fkey(id, full_name)')
+        .select('profile_id, profile:mitarbeiter_verzeichnis!task_watchers_profile_id_fkey(id, full_name)')
         .eq('task_id', detailTask.id),
     ]).then(([{ data: noteData }, { data: watcherData }]) => {
       if (!cancelled) {
@@ -1583,7 +1583,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     //    Datenbank die verlässlichere Quelle
     const { data: neueTasks } = await supabase
       .from('tasks')
-      .select('*, assignee:profiles!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))')
+      .select('*, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))')
       .eq('project_id', project.id)
       .order('due_date', { ascending: true, nullsFirst: true })
 
@@ -1603,7 +1603,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const tasksNeuLaden = useCallback(async () => {
     const { data } = await supabase
       .from('tasks')
-      .select('*, assignee:profiles!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))')
+      .select('*, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))')
       .eq('project_id', project.id)
       .order('due_date', { ascending: true, nullsFirst: true })
     if (data) setTasks(data as unknown as TaskRow[])
