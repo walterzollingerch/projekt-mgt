@@ -112,6 +112,19 @@ export interface ProjektMgtDatabase {
         Update: { zuletzt_gesendet_am?: string | null }
         Relationships: [{ foreignKeyName: 'aufgaben_tagesmail_profile_id_fkey'; columns: ['profile_id']; referencedRelation: 'profiles'; referencedColumns: ['id'] }]
       }
+      // Private Tags (sql/modul/20) — jede Person sieht nur ihre eigenen
+      task_tags_privat: {
+        Row: { id: string; profile_id: string; name: string; farbe: string; created_at: string }
+        Insert: { name: string; farbe?: string }
+        Update: { name?: string; farbe?: string }
+        Relationships: []
+      }
+      task_tags_privat_zuordnungen: {
+        Row: { task_id: string; tag_id: string; profile_id: string; created_at: string }
+        Insert: { task_id: string; tag_id: string }
+        Update: never
+        Relationships: []
+      }
       mcp_audit: {
         Row: { id: string; token_id: string | null; profile_id: string | null; tool: string; argumente: Json | null; erfolg: boolean; fehler: string | null; created_at: string }
         Insert: { id?: string; token_id?: string | null; profile_id?: string | null; tool: string; argumente?: Json | null; erfolg?: boolean; fehler?: string | null; created_at?: string }
@@ -140,6 +153,7 @@ export interface ProjektMgtDatabase {
         Args: { p_project_id: string; p_profil: string; p_ganzes_projekt: boolean }
         Returns: boolean
       }
+      private_tags_an_folgetask: { Args: { p_von: string; p_nach: string }; Returns: undefined }
       persoenliches_projekt_sichern: {
         Args: Record<string, never>
         Returns: string

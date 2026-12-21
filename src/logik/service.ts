@@ -1208,6 +1208,11 @@ export async function updateTask(
         await setzeTaskTags(supabase, userId, folgeTask.id, geerbt)
         folgeTask.tags = await ladeTaskTags(supabase, folgeTask.id)
       }
+      // Private Tags aller Personen gehen mit (sql/modul/20). Wer schliesst,
+      // sieht die der anderen nicht, darum kopiert sie die Datenbank. Ein
+      // Fehler (auch: Migration fehlt noch) hält das Schliessen nicht auf.
+      const { error: privatFehler } = await supabase.rpc('private_tags_an_folgetask', { p_von: id, p_nach: neu.id })
+      if (privatFehler) console.error('Private Tags des Folge-Tasks nicht übernommen:', privatFehler.message)
     }
   }
 

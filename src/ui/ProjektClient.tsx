@@ -15,6 +15,8 @@ import Input from './komponenten/Input'
 import { createClient } from './supabaseBrowser'
 import { formatDate } from '../hilfen'
 import TagModusSchalter from './komponenten/TagModusSchalter'
+import { PrivateTagChips, PrivateTagFilter, PrivateTagWahl, PrivateTagsDialog } from './komponenten/PrivateTags'
+import { usePrivateTags } from './usePrivateTags'
 import ScreeningDialog from './komponenten/ScreeningDialog'
 import EinladenFormular, { type EinladenAngebot } from './komponenten/EinladenFormular'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
@@ -482,6 +484,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
 
   // Tags (Firma) — Verwaltung und Filter
   const [tagModalOpen, setTagModalOpen] = useState(false)
+  // Private Tags (sql/modul/20). `neuePrivate`: im Anlegen-Dialog gewählt,
+  // gespeichert erst mit der Aufgabe.
+  const privat = usePrivateTags(txt)
+  const [privatDialogOffen, setPrivatDialogOffen] = useState(false)
+  const [neuePrivate, setNeuePrivate] = useState<string[]>([])
   const [tagError, setTagError] = useState('')
   const [tagBusyId, setTagBusyId] = useState<string | null>(null)
   const [neuerTagName, setNeuerTagName] = useState('')
@@ -664,6 +671,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
 
   useAktualisierung(({ projekt }) => {
     void abgleichen()
+    privat.neuLaden()
     // Projekt, Mitglieder und die Mutter-Titel für Externe liefert die
     // Seite der App
     if (projekt || externSicht) router.refresh()
@@ -710,9 +718,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Tag-Filter: je nach Modus mindestens einer der gewählten Tags
   // («oder») oder alle («und»). Mutter-Tasks passender Unter-Tasks
   // bleiben als Kontext sichtbar.
+  const privatVonTask = privat.vonTask
   const passtZuTagFilter = useCallback(
-    (task: TaskRow) => passtZuTags(tagIdsVon(task), filterTags, tagModus),
-    [filterTags, tagModus]
+    (task: TaskRow) => passtZuTags([...tagIdsVon(task), ...privatVonTask(task.id).map(t => t.id)], filterTags, tagModus),
+    [filterTags, tagModus, privatVonTask]
   )
 
   const nachTagFilter = useCallback((liste: TaskRow[]) => {
@@ -928,6 +937,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       return
     }
     setTasks(prev => [...prev.filter(t => t.id !== result.task.id), { ...mitZustaendigem(result.task), notes: [{ count: 0 }] }])
+    void privat.anhaengen(result.task.id, neuePrivate)
+    setNeuePrivate([])
     if (weiter) {
       setTaskForm({ ...emptyTaskForm, folder_id: subtaskParent ? '' : taskForm.folder_id })
       titelRef.current?.focus()
@@ -964,6 +975,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setMoveHinweis({ text: txt('Gespeichert. Die Aufgabe ist vertraulich und du bist nicht mehr beteiligt — sie ist für dich ab jetzt nicht mehr sichtbar.') })
       return false
     }
+    // Der Folge-Task hat die privaten Tags übernommen
+    if (result.folgeTask) privat.neuLaden()
     // Notiz-Zähler beibehalten — die API liefert ihn nicht mit
     setTasks(prev => {
       const next = prev.map(t => (t.id === result.task.id ? { ...mitZustaendigem(result.task), notes: t.notes } : t))
@@ -1521,6 +1534,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         const next = prev.map(t => (t.id === task.id ? { ...mitZustaendigem(result.task), notes: t.notes } : t))
         return result.folgeTask ? [...next.filter(t => t.id !== result.folgeTask.id), { ...result.folgeTask, notes: [{ count: 0 }] }] : next
       })
+      if (result.folgeTask) privat.neuLaden()
       if (action === 'reaktivieren') return
       // Bei einer Wiederholung kein «Rückgängig»: der Folge-Task ist
       // schon da und bliebe stehen — dort fragt schliesseAusListe vorher
@@ -2147,11 +2161,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             («TASK 1398: Prüfen & Auswahl ob man …») lässt eine einzelne
             gekürzte Zeile die Aufgaben nicht mehr unterscheiden. */}
         <div className="font-medium text-gray-800 line-clamp-2 sm:line-clamp-none sm:truncate">{task.titel}</div>
-        {tagsVonTask(task.tags, tags).length > 0 && (
+        {tagsVonTask(task.tags, tags).length + privatVonTask(task.id).length > 0 && (
           <div className="flex flex-wrap items-center gap-1 mt-1.5">
             {tagsVonTask(task.tags, tags).map(t => (
               <TagChip key={t.id} name={t.name} farbe={t.farbe} />
             ))}
+            <PrivateTagChips tags={privatVonTask(task.id)} />
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500">
@@ -2284,11 +2299,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           {renderHaken(task)}
           <div className="min-w-0 font-medium text-sm text-gray-800 line-clamp-3">{task.titel}</div>
         </div>
-        {tagsVonTask(task.tags, tags).length > 0 && (
+        {tagsVonTask(task.tags, tags).length + privatVonTask(task.id).length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {tagsVonTask(task.tags, tags).map(t => (
               <TagChip key={t.id} name={t.name} farbe={t.farbe} size="sm" />
             ))}
+            <PrivateTagChips tags={privatVonTask(task.id)} size="sm" />
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-gray-500">
@@ -2602,11 +2618,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       {/* Tag-Filter — ab zwei gewählten Tags ist die Verknüpfung
           umschaltbar; passt ein Unter-Task, bleibt sein Mutter-Task
           als Kontext sichtbar */}
-      {tags.length > 0 && (
+      {(tags.length > 0 || privat.tags.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mb-4">
-          <span className="inline-flex items-center gap-1 text-xs text-gray-500 mr-0.5">
-            <Tags size={13} /> {txt('Tags:')}
-          </span>
+          {tags.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-xs text-gray-500 mr-0.5">
+              <Tags size={13} /> {txt('Tags:')}
+            </span>
+          )}
           {tags.map(t => {
             const aktiv = filterTags.has(t.id)
             return (
@@ -2620,6 +2638,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               </button>
             )
           })}
+          <PrivateTagFilter privat={privat} gewaehlt={filterTags} onUmschalten={toggleFilterTag} onVerwalten={() => setPrivatDialogOffen(true)} txt={txt} />
           {filterTags.size > 1 && (
             <TagModusSchalter modus={tagModus} onChange={setTagModus} txt={txt} />
           )}
@@ -2935,12 +2954,12 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       {/* Neuer Task / Unter-Task */}
       <Modal
         open={taskModalOpen}
-        onClose={() => { setSubtaskParent(null); setTaskModalOpen(false) }}
+        onClose={() => { setSubtaskParent(null); setNeuePrivate([]); setTaskModalOpen(false) }}
         title={subtaskParent ? txt('Neuer Unter-Task') : txt('Neuer Task')}
         size="lg"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setTaskModalOpen(false)}>{txt('Abbrechen')}</Button>
+            <Button variant="ghost" onClick={() => { setNeuePrivate([]); setTaskModalOpen(false) }}>{txt('Abbrechen')}</Button>
             {/* Mehrere am Stück erfassen, ohne jedes Mal zurück zum
                 Mutter-Task oder zur Liste */}
             <Button variant="outline" onClick={() => handleCreateTask(true)} disabled={loading}>
@@ -3052,6 +3071,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               <p className="text-xs text-gray-500">{txt('Mehrfachauswahl möglich. Tags gelten für alle Projekte von {0}.', project.company?.name ?? txt('dieser Firma'))}</p>
             </div>
           )}
+          <PrivateTagWahl
+            privat={privat}
+            gewaehlt={neuePrivate}
+            onUmschalten={id => setNeuePrivate(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))}
+            onVerwalten={() => setPrivatDialogOffen(true)}
+            txt={txt}
+          />
           {/* Vertraulich — im eigenen Projekt sinnlos (dort sieht ohnehin
               niemand sonst etwas), bei Unter-Tasks vom Mutter-Task geerbt */}
           {!istEigenesProjekt && (subtaskParent
@@ -3330,6 +3356,16 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 </div>
               </div>
             )}
+
+            {/* Private Tags — auch an Aufgaben, die man nur lesen darf */}
+            <PrivateTagWahl
+              privat={privat}
+              gewaehlt={privatVonTask(detailTask.id).map(t => t.id)}
+              onUmschalten={id => void privat.umschalten(detailTask.id, id)}
+              onVerwalten={() => setPrivatDialogOffen(true)}
+              sofort
+              txt={txt}
+            />
 
             {/* Unter-Tasks (nur bei Mutter-Tasks) */}
             {!detailTask.parent_task_id && (detailKinder.length > 0 || (darfNotieren && detailTask.status === 'offen')) && (
@@ -4084,6 +4120,19 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           </div>
         </div>
       </Modal>
+      {/* Private Tags pflegen — zuletzt, damit der Dialog über dem
+          Aufgaben-Dialog liegt, aus dem er geöffnet wurde */}
+      <PrivateTagsDialog
+        privat={privat}
+        open={privatDialogOffen}
+        onClose={() => setPrivatDialogOffen(false)}
+        onGeloescht={id => {
+          setFilterTags(prev => new Set([...prev].filter(x => x !== id)))
+          setNeuePrivate(prev => prev.filter(x => x !== id))
+        }}
+        farbLabels={farbLabels}
+        txt={txt}
+      />
     </div>
   )
 }

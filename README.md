@@ -13,7 +13,7 @@ Wer den Code in `node_modules/@tomtalent/projekt-mgt` bearbeitet, verliert die �
 ## Aufbau
 
 ```
-sql/modul/    Migrationen des Moduls in Reihenfolge (01…19). In jeder App
+sql/modul/    Migrationen des Moduls in Reihenfolge (01…20). In jeder App
               identisch — hier stehen die Tabellen, Trigger und Policies,
               die dem Projekt-Mgt gehören.
 sql/host/     Was die Gastgeber-App bereitstellen muss. Pro App eine
@@ -67,7 +67,7 @@ projektMgtKonfigurieren({
 **4. Datenbank.** In dieser Reihenfolge:
 
 1. `sql/host/<app>_01_voraussetzungen.sql`
-2. `sql/modul/01` bis `19` der Reihe nach
+2. `sql/modul/01` bis `20` der Reihe nach
 3. `sql/host/<app>_02_profilzugriff.sql`
 
 Drei Dateien statt einer, weil Schritt 3 die Funktionen `is_project_manager()` und `shares_project_with()` aus `modul/01` benutzt. Stünde er in derselben Datei wie Schritt 1, würde ein Ausführen am Stück mit «function does not exist» abbrechen — eine Datei, die man nur teilweise ausführen darf, ist eine Falle.
@@ -132,7 +132,7 @@ Jede Person, die das Modul benutzen darf, hat ein persönliches Projekt **«Eige
 
 Vier Regeln, alle in `sql/modul/09` erzwungen — nicht in der Oberfläche:
 
-- **Keine Firma.** `company_id` ist dort null (der CHECK `projects_firma_oder_persoenlich` lässt genau eine der beiden Spalten gesetzt sein). Eine Person ist nicht die Firma, für die sie arbeitet — und in Terramay gibt es die Zuordnung gar nicht. Folge: dort gibt es keine Tags, denn Tags gehören zur Firma.
+- **Keine Firma.** `company_id` ist dort null (der CHECK `projects_firma_oder_persoenlich` lässt genau eine der beiden Spalten gesetzt sein). Eine Person ist nicht die Firma, für die sie arbeitet — und in Terramay gibt es die Zuordnung gar nicht. Folge: dort gibt es keine Firmen-Tags. Private Tags (siehe unten) gehen auch dort.
 - **Ein Mitglied.** Jede Aufgabe darin ist dieser Person zugewiesen; ein Trigger setzt das, statt es abzulehnen. Wer eine Aufgabe dorthin umhängt, meint «das mache ich selbst».
 - **Privat.** Auch Administratoren sehen weder das Projekt noch seine Aufgaben, Notizen oder Anhänge. Jede Admin-Blankopolicy des Moduls ist um «ausser persönlichen Projekten» ergänzt.
 - **Nicht verwaltet.** Es wird nicht umbenannt, archiviert, gelöscht oder um Mitglieder ergänzt — auch von der Person selbst nicht. Es entsteht mit `persoenliches_projekt_anlegen()` und verschwindet mit dem Profil (`ON DELETE CASCADE`). Aufgaben darin darf die Person löschen; dafür gibt es keinen Verwalter.
@@ -273,6 +273,19 @@ Die App liefert:
 - **Übersicht** (`AufgabenClient`): kein Kanal, neu geladen wird beim Zurückkommen und jede Minute.
 
 Die App muss in der CSP unter `connect-src` die `wss://`-Adresse ihres Supabase-Projekts erlauben. Neue Texte: 7.
+
+## Private Tags (seit v1.38.0)
+
+Neben den Firmen-Tags kann jede Person eigene Tags führen («Meine Tags») und an jede Aufgabe hängen, die sie sieht: in allen ihren Projekten und in «Eigene Tasks», auch an fremden Aufgaben.
+
+- **Privat heisst privat.** Sehen und danach filtern kann nur die Person selbst. Eine Ausnahme für Admins oder die Projektverwaltung gibt es bewusst nicht (`sql/modul/20`). In MCP, Mails und Abgleichen kommen private Tags nicht vor, und es geht kein Echtzeit-Signal hinaus.
+- **Erkennbar** am Schloss und am gestrichelten Rand. In der Filterleiste stehen sie als eigene Gruppe; wer keine hat, sieht dort nichts.
+- **Anlegen** geht beim Setzen (Namen tippen), umbenennen, färben und löschen im Dialog «Meine Tags» (Stift in der Filterleiste oder «Meine Tags verwalten» in der Auswahl).
+- **Im Aufgaben-Dialog gilt die Wahl sofort**, ohne «Speichern»: Sie gehört nicht zur Aufgabe und geht auch dort, wo man die Aufgabe nur lesen darf.
+- **Umhängen** in ein anderes Projekt oder eine andere Firma ändert nichts daran. Bei wiederkehrenden Aufgaben gehen die privaten Tags aller Personen auf den Folge-Task mit (`private_tags_an_folgetask()`).
+- «Nach Tags» sortiert weiter nur nach Firmen-Tags.
+
+Die Oberfläche liest und schreibt direkt mit dem Client der Person (`src/ui/usePrivateTags.ts`); die App braucht keine neue Route und keine neue Prop. Fehlt Migration 20 noch, bleibt alles ausgeblendet. Neue Texte: 16. Wer Personen anonymisiert statt löscht, entfernt dabei auch ihre Zeilen in `task_tags_privat`.
 
 ## Board nach Personen gegliedert (seit v1.37.0)
 

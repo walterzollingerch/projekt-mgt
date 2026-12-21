@@ -8,13 +8,15 @@ import Badge from './komponenten/Badge'
 import Modal from './komponenten/Modal'
 import TagChip from './komponenten/TagChip'
 import TagModusSchalter from './komponenten/TagModusSchalter'
+import { PrivateTagChips, PrivateTagFilter, PrivateTagWahl, PrivateTagsDialog } from './komponenten/PrivateTags'
+import { usePrivateTags } from './usePrivateTags'
 import Input from './komponenten/Input'
 import TagAuswahl from './komponenten/TagAuswahl'
 import { enterSpeichert } from './komponenten/enterSpeichert'
 import { createClient } from './supabaseBrowser'
 import { useAktualisierung } from './useAktualisierung'
 import { formatDate } from '../hilfen'
-import { TAG_CHIP_WAEHLBAR, passtZuTags, tagsVonTask, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
+import { TAG_CHIP_WAEHLBAR, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
 import { machT, type Woerterbuch } from './texte'
 import { personMitHerkunft, zuweisbarFuerExterne, type ExternSicht } from './extern'
@@ -171,7 +173,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
   // Übersicht: beim Zurückkommen und jede Minute neu laden. Kein eigener
   // Kanal — sie reicht über alle Projekte, live ist das Projekt selbst.
   const router = useRouter()
-  useAktualisierung(() => router.refresh(), { sekunden: 60 })
+  useAktualisierung(() => { router.refresh(); privat.neuLaden() }, { sekunden: 60 })
   const [serverStand, setServerStand] = useState({ initialProjects, initialOffeneTasks })
   if (serverStand.initialProjects !== initialProjects || serverStand.initialOffeneTasks !== initialOffeneTasks) {
     setServerStand({ initialProjects, initialOffeneTasks })
@@ -203,6 +205,15 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
   // Tag-Filter (ODER-Verknüpfung, gilt für «Fällig» und «Suche»)
   const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
   const [tagModus, setTagModus] = useState<TagModus>('oder')
+  // Private Tags (sql/modul/20). `neuePrivate`: im Anlegen-Dialog gewählt,
+  // gespeichert erst mit der Aufgabe.
+  const privat = usePrivateTags(txt)
+  const [privatDialogOffen, setPrivatDialogOffen] = useState(false)
+  const [neuePrivate, setNeuePrivate] = useState<string[]>([])
+  const farbLabels: Record<TagFarbe, string> = {
+    grau: txt('Grau'), blau: txt('Blau'), gruen: txt('Grün'), gelb: txt('Gelb'),
+    orange: txt('Orange'), rot: txt('Rot'), violett: txt('Violett'), tuerkis: txt('Türkis'),
+  }
 
   // Suche
   const [suche, setSuche] = useState('')
@@ -344,14 +355,15 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
 
   // Tag-Filter: je nach Modus mindestens einer der gewählten Tags
   // («oder») oder alle («und»)
+  const privatVonTask = privat.vonTask
   const passtZuTagFilter = useCallback(
     (task: TaskRow) => {
       const eigene = (task.tags ?? [])
         .map(z => z.tag?.id)
         .filter((id): id is string => !!id)
-      return passtZuTags(eigene, filterTags, tagModus)
+      return passtZuTags([...eigene, ...privatVonTask(task.id).map(t => t.id)], filterTags, tagModus)
     },
-    [filterTags, tagModus]
+    [filterTags, tagModus, privatVonTask]
   )
 
   const toggleFilterTag = (tagId: string) => {
@@ -365,12 +377,14 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
 
   // Filterleiste über den Listen; ohne gepflegte Tags entfällt sie
   const renderTagFilter = () => {
-    if (tags.length === 0) return null
+    if (tags.length === 0 && privat.tags.length === 0) return null
     return (
       <div className="flex flex-wrap items-center gap-1.5 mb-4">
-        <span className="inline-flex items-center gap-1 text-xs text-gray-500 mr-0.5">
-          <Tags size={13} /> {txt('Tags:')}
-        </span>
+        {tags.length > 0 && (
+          <span className="inline-flex items-center gap-1 text-xs text-gray-500 mr-0.5">
+            <Tags size={13} /> {txt('Tags:')}
+          </span>
+        )}
         {tagsNachFirma.map(gruppe => (
           <div key={gruppe.name} className="flex flex-wrap items-center gap-1.5">
             {tagsNachFirma.length > 1 && (
@@ -386,6 +400,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
             })}
           </div>
         ))}
+        <PrivateTagFilter privat={privat} gewaehlt={filterTags} onUmschalten={toggleFilterTag} onVerwalten={() => setPrivatDialogOffen(true)} txt={txt} />
         {filterTags.size > 1 && (
           <TagModusSchalter modus={tagModus} onChange={setTagModus} txt={txt} />
         )}
@@ -643,6 +658,8 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
     setProjects(prev => prev.map(p =>
       p.id === taskForm.project_id ? { ...p, tasks: [...p.tasks, { id: result.task.id, status: 'offen' as const }] } : p
     ))
+    void privat.anhaengen(result.task.id, neuePrivate)
+    setNeuePrivate([])
     setTaskForm(emptyTaskForm)
     setTaskModalOpen(false)
   }
@@ -659,11 +676,12 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
         <div className="min-w-0 flex-1">
           {/* Zwei Zeilen auf dem Handy — siehe renderTaskRow im ProjektClient. */}
           <div className="font-medium text-gray-800 line-clamp-2 sm:line-clamp-none sm:truncate">{task.titel}</div>
-          {tagsVonTask(task.tags, tags).length > 0 && (
+          {tagsVonTask(task.tags, tags).length + privatVonTask(task.id).length > 0 && (
             <div className="flex flex-wrap items-center gap-1 mt-1.5">
               {tagsVonTask(task.tags, tags).map(t => (
                 <TagChip key={t.id} name={t.name} farbe={t.farbe} />
               ))}
+              <PrivateTagChips tags={privatVonTask(task.id)} />
             </div>
           )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500">
@@ -969,12 +987,12 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
       {/* Neue Aufgabe */}
       <Modal
         open={taskModalOpen}
-        onClose={() => setTaskModalOpen(false)}
+        onClose={() => { setNeuePrivate([]); setTaskModalOpen(false) }}
         title={txt('Neue Aufgabe')}
         size="lg"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setTaskModalOpen(false)}>{txt('Abbrechen')}</Button>
+            <Button variant="ghost" onClick={() => { setNeuePrivate([]); setTaskModalOpen(false) }}>{txt('Abbrechen')}</Button>
             <Button onClick={handleCreateTask} loading={taskLoading}>{txt('Aufgabe anlegen')}</Button>
           </>
         }
@@ -1100,6 +1118,13 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               <p className="text-xs text-gray-500">{txt('Mehrfachauswahl möglich.')}</p>
             </div>
           )}
+          <PrivateTagWahl
+            privat={privat}
+            gewaehlt={neuePrivate}
+            onUmschalten={id => setNeuePrivate(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))}
+            onVerwalten={() => setPrivatDialogOffen(true)}
+            txt={txt}
+          />
           {/* Vertraulich — im eigenen Projekt sinnlos */}
           {taskForm.project_id && !taskFormIstEigen && !extern && (
             <label className="flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
@@ -1186,6 +1211,19 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
           </div>
         </div>
       </Modal>
+      {/* Private Tags pflegen — zuletzt, damit der Dialog über dem
+          Aufgaben-Dialog liegt, aus dem er geöffnet wurde */}
+      <PrivateTagsDialog
+        privat={privat}
+        open={privatDialogOffen}
+        onClose={() => setPrivatDialogOffen(false)}
+        onGeloescht={id => {
+          setFilterTags(prev => new Set([...prev].filter(x => x !== id)))
+          setNeuePrivate(prev => prev.filter(x => x !== id))
+        }}
+        farbLabels={farbLabels}
+        txt={txt}
+      />
     </div>
   )
 }
