@@ -116,6 +116,21 @@ AS $$
   SELECT (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1];
 $$;
 
+-- ── Realtime-Attrappe ───────────────────────────────────────
+-- Nachrichten landen in der Tabelle, statt an Browser zu gehen;
+-- mehr braucht die Prüfung von sql/modul/19 nicht.
+CREATE SCHEMA IF NOT EXISTS realtime;
+GRANT USAGE ON SCHEMA realtime TO authenticated, service_role;
+CREATE TABLE IF NOT EXISTS realtime.messages (
+  topic TEXT NOT NULL, extension TEXT NOT NULL, event TEXT, payload JSONB, private BOOLEAN);
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT ON realtime.messages TO authenticated, service_role;
+CREATE OR REPLACE FUNCTION realtime.topic() RETURNS TEXT LANGUAGE sql STABLE
+AS $$ SELECT NULLIF(current_setting('realtime.topic', true), '') $$;
+CREATE OR REPLACE FUNCTION realtime.send(payload JSONB, event TEXT, topic TEXT, private BOOLEAN DEFAULT true)
+RETURNS void LANGUAGE sql
+AS $$ INSERT INTO realtime.messages (topic, extension, event, payload, private) VALUES (topic, 'broadcast', event, payload, private) $$;
+
 -- `handle_updated_at()` bringt im Portal die App mit; Terramay kannte
 -- sie nicht. sql/modul/01 legt sie an, wenn sie fehlt — hier fehlt
 -- sie absichtlich, damit dieser Pfad mitgeprüft wird.

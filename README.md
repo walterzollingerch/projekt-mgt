@@ -13,7 +13,7 @@ Wer den Code in `node_modules/@tomtalent/projekt-mgt` bearbeitet, verliert die �
 ## Aufbau
 
 ```
-sql/modul/    Migrationen des Moduls in Reihenfolge (01…17). In jeder App
+sql/modul/    Migrationen des Moduls in Reihenfolge (01…19). In jeder App
               identisch — hier stehen die Tabellen, Trigger und Policies,
               die dem Projekt-Mgt gehören.
 sql/host/     Was die Gastgeber-App bereitstellen muss. Pro App eine
@@ -67,7 +67,7 @@ projektMgtKonfigurieren({
 **4. Datenbank.** In dieser Reihenfolge:
 
 1. `sql/host/<app>_01_voraussetzungen.sql`
-2. `sql/modul/01` bis `17` der Reihe nach
+2. `sql/modul/01` bis `19` der Reihe nach
 3. `sql/host/<app>_02_profilzugriff.sql`
 
 Drei Dateien statt einer, weil Schritt 3 die Funktionen `is_project_manager()` und `shares_project_with()` aus `modul/01` benutzt. Stünde er in derselben Datei wie Schritt 1, würde ein Ausführen am Stück mit «function does not exist» abbrechen — eine Datei, die man nur teilweise ausführen darf, ist eine Falle.
@@ -260,6 +260,19 @@ Die App liefert:
 1. `einladen={{ url, bisVorgabe, bisFruehestens, bisHoechstens, sprachen }}` an `ProjektClient`, aber nur, wenn die Person in dieses Projekt einladen darf.
 2. Eine Route unter `url`. Sie nimmt `EinladenEingabe` (POST, JSON) und antwortet mit `EinladenAntwort`: `{ member, mail }` bei einem neuen Konto, `{ erneut: true, mail }`, wenn dieselbe Adresse ihre Einladung nochmals bekommt, `{ error }` bei einem Fehler. `member` ist die Zeile aus `project_members` samt `profile` (`id, full_name, email, extern, arbeitet_fuer`).
 3. Die Berechtigung prüft die Route selbst nochmals. Die Prop blendet nur das Formular ein.
+
+## Echtzeit (seit v1.36.0)
+
+Ändert jemand etwas im Projekt, sehen es die anderen innert Sekunden, ohne neu zu laden.
+
+- **Signal:** Trigger aus `sql/modul/19` senden über Supabase Realtime an den privaten Kanal `projekt-mgt:<projekt-id>`. Das Signal trägt keinen Inhalt. Hören darf, wer Mitglied ist oder das Projekt verwaltet (`darf_projekt_kanal()`); senden kann aus dem Browser niemand.
+- **Laden:** Die Seite holt Aufgaben, Ordner, Tags und die Notizen des offenen Dialogs mit dem Client der Person, also mit deren RLS. Projekt und Mitglieder kommen über `router.refresh()` von der Seite der App.
+- **Eigene Arbeit geht vor:** Während eine eigene Änderung läuft oder eine Aufgabe gezogen wird, wartet der Abgleich. Jede eigene Änderung im `ProjektClient` geht darum über `aendern()` statt `fetch()`.
+- **Offener Dialog:** Nicht angefasste Felder ziehen nach, eigene Eingaben bleiben. Haben beide dasselbe Feld geändert, zeigt der Dialog den anderen Wert und bietet ihn zum Übernehmen an (`src/logik/abgleich.ts`, geprüft mit `npm run formular-pruefen`).
+- **Ohne Verbindung** fragt die Seite alle 20 Sekunden nach, solange der Tab sichtbar ist, und immer beim Zurückkommen. Das gilt auch, wo Migration 19 noch fehlt.
+- **Übersicht** (`AufgabenClient`): kein Kanal, neu geladen wird beim Zurückkommen und jede Minute.
+
+Die App muss in der CSP unter `connect-src` die `wss://`-Adresse ihres Supabase-Projekts erlauben. Neue Texte: 7.
 
 ## Häkchen zum Schliessen (seit v1.35.0)
 

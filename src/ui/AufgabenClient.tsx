@@ -1,5 +1,6 @@
 'use client'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus, ClipboardList, Users, UserCircle, ChevronRight, Archive, Search, CalendarClock, CalendarOff, MessageSquare, FolderOpen, Folder, Tags, X, Mail, Lock } from 'lucide-react'
 import Button from './komponenten/Button'
@@ -11,6 +12,7 @@ import Input from './komponenten/Input'
 import TagAuswahl from './komponenten/TagAuswahl'
 import { enterSpeichert } from './komponenten/enterSpeichert'
 import { createClient } from './supabaseBrowser'
+import { useAktualisierung } from './useAktualisierung'
 import { formatDate } from '../hilfen'
 import { TAG_CHIP_WAEHLBAR, passtZuTags, tagsVonTask, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
@@ -165,6 +167,17 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
   const [projects, setProjects] = useState(initialProjects)
   const [offeneTasks, setOffeneTasks] = useState(initialOffeneTasks)
   const [tab, setTab] = useState<'projekte' | 'faellig' | 'suche'>('projekte')
+
+  // Übersicht: beim Zurückkommen und jede Minute neu laden. Kein eigener
+  // Kanal — sie reicht über alle Projekte, live ist das Projekt selbst.
+  const router = useRouter()
+  useAktualisierung(() => router.refresh(), { sekunden: 60 })
+  const [serverStand, setServerStand] = useState({ initialProjects, initialOffeneTasks })
+  if (serverStand.initialProjects !== initialProjects || serverStand.initialOffeneTasks !== initialOffeneTasks) {
+    setServerStand({ initialProjects, initialOffeneTasks })
+    setProjects(initialProjects)
+    setOffeneTasks(initialOffeneTasks)
+  }
 
   // Archivierte Projekte sind erledigt und stehen normalerweise nur im
   // Weg. Sie bleiben über den Schalter erreichbar — sonst käme man an
