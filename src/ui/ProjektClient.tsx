@@ -336,6 +336,29 @@ function gespeicherteAnsicht(): Ansicht {
   }
 }
 
+// Board nach Personen gegliedert: eine Zeile je zuständige Person,
+// darin die Ordner als Spalten. Ebenfalls eine persönliche Wahl. Die
+// zugeklappten Zeilen gelten je Projekt.
+const GLIEDERUNG_SCHLUESSEL = 'projekt-mgt.board-nach-personen'
+const zeilenSchluessel = (projektId: string) => `projekt-mgt.board-zeilen-zu.${projektId}`
+
+function gespeicherteGliederung(): boolean {
+  try {
+    return localStorage.getItem(GLIEDERUNG_SCHLUESSEL) === '1'
+  } catch {
+    return false
+  }
+}
+
+function gespeicherteZeilenZu(projektId: string): Set<string> {
+  try {
+    const wert: unknown = JSON.parse(localStorage.getItem(zeilenSchluessel(projektId)) ?? '[]')
+    return new Set(Array.isArray(wert) ? wert.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
 export default function ProjektClient({ project: initialProject, initialTasks, initialFolders, initialTags, profiles, companies = [], moveProjekte, isManager, userId, basisPfad = '/aufgaben', screening, sprache, texte, extern, einladen, mutterTitel = {}, eingebettet = false }: ProjektClientProps) {
   // Externe Person in einem Firmenprojekt. In «Eigene Tasks» gelten
   // für sie keine Grenzen — dort gehört ihr alles.
@@ -377,6 +400,24 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const ansichtWaehlen = (a: Ansicht) => {
     setAnsicht(a)
     try { localStorage.setItem(ANSICHT_SCHLUESSEL, a) } catch { /* privater Modus o. ä. — dann gilt die Wahl nur bis zum Neuladen */ }
+  }
+  const [nachPersonen, setNachPersonen] = useState(false)
+  // Zugeklappte Personenzeilen im Board ('' = nicht zugewiesen)
+  const [zeilenZu, setZeilenZu] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    setNachPersonen(gespeicherteGliederung())
+    setZeilenZu(gespeicherteZeilenZu(initialProject.id))
+  }, [initialProject.id])
+  const gliederungWaehlen = (an: boolean) => {
+    setNachPersonen(an)
+    try { localStorage.setItem(GLIEDERUNG_SCHLUESSEL, an ? '1' : '0') } catch { /* wie bei der Ansicht */ }
+  }
+  const zeileUmschalten = (personId: string) => {
+    const next = new Set(zeilenZu)
+    if (next.has(personId)) next.delete(personId)
+    else next.add(personId)
+    setZeilenZu(next)
+    try { localStorage.setItem(zeilenSchluessel(initialProject.id), JSON.stringify([...next])) } catch { /* wie bei der Ansicht */ }
   }
   // Ansicht der Übersicht, aus der dieser Task geöffnet wurde (Query
   // `zurueck`). Leer beim direkten Aufruf und bei Deep-Links aus Mails.
@@ -799,7 +840,39 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // «übergeben» — und nicht, solange ein Tag-Filter Aufgaben
   // ausblendet: «einen Platz nach oben» ginge dann an einer
   // unsichtbaren Aufgabe vorbei.
+  // Das Board ist gerade in Personenzeilen gegliedert
+  const gegliedert = sicht === 'board' && nachPersonen && !istEigenesProjekt
   const reihenfolgeAktiv = boardSortierung === 'eigene' && darfGestalten && sicht !== 'personen' && filterTags.size === 0
+
+  // Personenzeilen des Boards: dieselben Personen wie im Personen-
+  // Board, ihre Aufgaben nach Ordner verteilt. Wer erst während des
+  // Ziehens dazukommt (Mitglieder ohne offene Aufgaben), steht unten,
+  // und «Ohne Ordner» rechts, solange es leer ist: Sonst rutschte das
+  // Board beim Ziehen unter dem Mauszeiger weg, und die Karte landete
+  // bei der falschen Person.
+  const personenZeilen = useMemo(() => {
+    if (!gegliedert) return []
+    const bekannt = new Set(folders.map(f => f.id))
+    const ordnerVonTask = (t: TaskRow) => (t.folder_id && bekannt.has(t.folder_id) ? t.folder_id : null)
+    const alle = personenSpalten.flatMap(p => p.eintraege.map(e => e.task))
+    const ohneOrdnerBelegt = alle.some(t => !ordnerVonTask(t))
+    const spalten: (FolderRow | null)[] = ohneOrdnerBelegt || folders.length === 0
+      ? [null, ...folders]
+      : ziehtTaskId ? [...folders, null] : [...folders]
+    const zeilen = personenSpalten.map(person => ({
+      person,
+      zellen: spalten.map(folder => ({
+        folder,
+        // Unter-Tasks liegen immer im Ordner ihres Mutter-Tasks, die
+        // Einrückung aus der Personen-Spalte stimmt also auch hier
+        eintraege: person.eintraege
+          .filter(e => ordnerVonTask(e.task) === (folder?.id ?? null))
+          .map(e => ({ task: e.task, istKind: e.unterMutter })),
+      })),
+    }))
+    const belegt = (z: typeof zeilen[number]) => z.person.istIch || z.person.eintraege.length > 0
+    return [...zeilen.filter(belegt), ...zeilen.filter(z => !belegt(z))]
+  }, [gegliedert, personenSpalten, folders, ziehtTaskId])
 
   const titelRef = useRef<HTMLInputElement>(null)
 
@@ -1268,6 +1341,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       && (t.parent_task_id ? true : ordnerVon(x) === ordnerVon(t)))
     .sort(vergleicheReihenfolge)
 
+  // Davon die, die in derselben Spalte stehen: im gegliederten Board
+  // nur die Aufgaben derselben Person
+  const sichtbareGeschwister = (t: TaskRow) =>
+    geschwisterVon(t).filter(x => !gegliedert || (x.assignee_id ?? '') === (t.assignee_id ?? ''))
+
   // Neue Reihenfolge speichern. `neueIds` ist die ganze Gruppe in der
   // neuen Reihenfolge, die Aufgabe eingeschlossen; `zielOrdner` ist
   // gesetzt, wenn ein Mutter-Task dabei in einen anderen Ordner geht.
@@ -1324,16 +1402,26 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Pfeil-Knöpfe: einen Platz nach oben oder unten — auch auf dem
   // Handy, wo es kein Ziehen gibt
   const verschiebeUmEins = (task: TaskRow, richtung: -1 | 1) => {
+    if (gegliedert) {
+      // An der nächsten Aufgabe derselben Person vorbei; was dazwischen
+      // bei anderen liegt, ist in dieser Zeile nicht zu sehen
+      const zeile = sichtbareGeschwister(task)
+      const nachbar = zeile[zeile.findIndex(t => t.id === task.id) + richtung]
+      if (nachbar) legeAb(task.id, nachbar, richtung === 1)
+      return
+    }
     const neu = umEinsVerschoben(geschwisterVon(task), task.id, richtung)
     if (neu) ordneEin(task.id, neu.map(t => t.id))
   }
 
   // Lässt sich `gezogen` vor oder nach `ziel` einordnen? Mutter-Tasks
   // zu Mutter-Tasks (auch in einem anderen Ordner), Unter-Tasks nur
-  // innerhalb ihres Mutter-Tasks
+  // innerhalb ihres Mutter-Tasks. Im gegliederten Board nur in der
+  // eigenen Zeile — bei einer anderen Person heisst Ablegen «übergeben»
   const passtZumEinordnen = (gezogen: TaskRow | null | undefined, ziel: TaskRow) =>
     !!gezogen && gezogen.id !== ziel.id && ziel.status === 'offen' && gezogen.status === 'offen'
     && (gezogen.parent_task_id ?? null) === (ziel.parent_task_id ?? null)
+    && (!gegliedert || (gezogen.assignee_id ?? '') === (ziel.assignee_id ?? ''))
 
   // Gezogene Aufgabe vor oder nach `ziel` ablegen
   const legeAb = (gezogenId: string, ziel: TaskRow, nachher: boolean) => {
@@ -1397,7 +1485,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // ↑/↓ an jeder Aufgabe, solange die eigene Reihenfolge aktiv ist
   const renderPfeile = (task: TaskRow) => {
     if (!reihenfolgeAktiv || task.status !== 'offen') return null
-    const gruppe = geschwisterVon(task)
+    const gruppe = sichtbareGeschwister(task)
     const i = gruppe.findIndex(t => t.id === task.id)
     const knopf = 'p-1 rounded text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-gray-400 disabled:cursor-default transition-colors'
     return (
@@ -1484,8 +1572,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // gezogen: die Zuständigkeit wechselt ('' = niemand). Das ist
   // dieselbe Änderung wie im Aufgaben-Dialog und verschickt dieselben
   // Mails — darum die Rückfrage, ein versehentliches Ablegen soll
-  // niemanden benachrichtigen.
-  const uebergebeAn = async (taskId: string, profileId: string, name: string) => {
+  // niemanden benachrichtigen. `zielOrdner` kommt aus dem gegliederten
+  // Board: dort kann dieselbe Bewegung auch den Ordner wechseln.
+  const uebergebeAn = async (taskId: string, profileId: string, name: string, zielOrdner?: string | null) => {
     const task = tasks.find(t => t.id === taskId)
     if (!task || (task.assignee_id ?? '') === profileId) return
     const frage = profileId === ''
@@ -1494,12 +1583,14 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         ? txt('Aufgabe «{0}» selbst übernehmen? Die bisher zuständige Person wird per E-Mail informiert.', task.titel)
         : txt('Aufgabe «{0}» an {1} übergeben? {1} und die bisher zuständige Person werden per E-Mail informiert.', task.titel, name)
     if (!confirm(frage)) return
+    // Unter-Tasks bleiben im Ordner ihres Mutter-Tasks
+    const ordnerWechsel = zielOrdner !== undefined && !task.parent_task_id && ordnerVon(task) !== zielOrdner
     setZiehFehler('')
     try {
       const res = await aendern(`/api/aufgaben/tasks/${taskId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignee_id: profileId || null }),
+        body: JSON.stringify({ assignee_id: profileId || null, ...(ordnerWechsel ? { folder_id: zielOrdner } : {}) }),
       })
       const result = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -1512,7 +1603,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         setMoveHinweis({ text: txt('Gespeichert. Die Aufgabe ist vertraulich und du bist nicht mehr beteiligt — sie ist für dich ab jetzt nicht mehr sichtbar.') })
         return
       }
-      setTasks(prev => prev.map(t => (t.id === taskId ? { ...result.task, notes: t.notes } : t)))
+      setTasks(prev => prev.map(t => (
+        t.id === taskId ? { ...mitZustaendigem(result.task), notes: t.notes }
+          : ordnerWechsel && t.parent_task_id === taskId ? { ...t, folder_id: zielOrdner ?? null }
+            : t
+      )))
     } catch {
       setZiehFehler(txt('Die Aufgabe konnte nicht übergeben werden.'))
     }
@@ -2144,8 +2239,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     // Zuständigkeit. Wie die Listenzeile ein <div role="button">,
     // weil Firefox Schaltflächen nicht ziehen lässt.
     // Im Ordner-Board nur Mutter-Tasks — Unter-Tasks folgen ihrem
-    // Ordner; in der eigenen Reihenfolge auch sie, zum Umsortieren
-    const ziehbar = darfGestalten && task.status === 'offen' && (!ordnerBoard || !task.parent_task_id || reihenfolgeAktiv)
+    // Ordner; in der eigenen Reihenfolge auch sie, zum Umsortieren,
+    // und im gegliederten Board, zum Übergeben
+    const ziehbar = darfGestalten && task.status === 'offen' && (!ordnerBoard || !task.parent_task_id || reihenfolgeAktiv || gegliedert)
     return (
       <div
         key={task.id}
@@ -2168,7 +2264,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             openDetail(task)
           }
         }}
-        title={!ziehbar ? undefined : ordnerBoard && reihenfolgeAktiv ? txt('Öffnen — oder ziehen, um die Reihenfolge zu ändern') : ordnerBoard ? txt('Öffnen — oder in eine andere Spalte ziehen') : txt('Öffnen — oder in die Spalte einer anderen Person ziehen')}
+        title={!ziehbar ? undefined : gegliedert ? txt('Öffnen — oder in eine andere Spalte oder zu einer anderen Person ziehen') : ordnerBoard && reihenfolgeAktiv ? txt('Öffnen — oder ziehen, um die Reihenfolge zu ändern') : ordnerBoard ? txt('Öffnen — oder in eine andere Spalte ziehen') : txt('Öffnen — oder in die Spalte einer anderen Person ziehen')}
         className={`text-left bg-white rounded-lg border border-gray-200 shadow-sm p-3 hover:border-[var(--pm-akzent,#1a5276)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] cursor-pointer transition-colors flex flex-col gap-1.5 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${unterMutter ? 'ml-3 w-[calc(100%-0.75rem)] border-l-4 border-l-[var(--pm-akzent-mittel,#d4e6f1)]' : 'w-full'}`}
       >
         {mutter && !unterMutter && (
@@ -2231,7 +2327,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               {kinder.filter(k => k.status === 'geschlossen').length}/{kinder.length}
             </span>
           )}
-          {ordnerBoard && !istEigenesProjekt && (
+          {ordnerBoard && !istEigenesProjekt && !gegliedert && (
             <span className="truncate max-w-full">{personVon(task)}</span>
           )}
           {ordner && !ordnerBoard && (
@@ -2256,6 +2352,97 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           </div>
         )}
       </div>
+    )
+  }
+
+  // Ablageziel im gegliederten Board: eine ANDERE Person, die Mitglied
+  // ist, oder «Nicht zugewiesen» — wie im Personen-Board
+  const nimmtAn = (personId: string) => {
+    const gezogen = ziehtTaskId ? tasks.find(t => t.id === ziehtTaskId) : null
+    return !!gezogen && (gezogen.assignee_id ?? '') !== personId
+      && (personId === '' || members.some(m => m.profile_id === personId))
+  }
+
+  // Eine Spalte des Ordner-Boards. Mit `person` ist sie eine Zelle in
+  // der Zeile dieser Person: Ablegen aus einer anderen Zeile übergibt
+  // die Aufgabe, und eine neue Aufgabe gehört gleich der Person.
+  const renderOrdnerSpalte = (
+    { folder, eintraege }: { folder: FolderRow | null; eintraege: { task: TaskRow; istKind: boolean }[] },
+    person?: { id: string; name: string }
+  ) => {
+    const key = `${person ? `${person.id || 'niemand'}:` : ''}${folder?.id ?? 'ohne'}`
+    const farbe = ordnerFarbKlassen(folder?.farbe)
+    const gezogen = ziehtTaskId ? tasks.find(t => t.id === ziehtTaskId) : null
+    // Unter-Tasks wechseln den Ordner nur mit ihrem Mutter-Task
+    const andererOrdner = !!gezogen && !gezogen.parent_task_id && (gezogen.folder_id ?? null) !== (folder?.id ?? null)
+    const anderePerson = !!person && nimmtAn(person.id)
+    const istZiel = anderePerson || (andererOrdner && (!person || (gezogen?.assignee_id ?? '') === person.id))
+    // «Ohne Ordner» nur zeigen, wenn dort etwas liegt, es noch
+    // keine Ordner gibt oder gerade gezogen wird
+    if (!person && !folder && eintraege.length === 0 && folders.length > 0 && !ziehtTaskId) return null
+    return (
+      <section
+        key={key}
+        onDragOver={istZiel ? e => {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          if (zielGruppe !== key) setZielGruppe(key)
+          if (einfuegen) setEinfuegen(null)
+        } : undefined}
+        onDrop={istZiel ? e => {
+          e.preventDefault()
+          const id = e.dataTransfer.getData('text/plain') || ziehtTaskId
+          setZiehtTaskId(null)
+          setZielGruppe(null)
+          setEinfuegen(null)
+          if (id) {
+            if (person && anderePerson) uebergebeAn(id, person.id, person.name, folder?.id ?? null)
+            else if (reihenfolgeAktiv) haengeAnOrdner(id, folder?.id ?? null)
+            else verschiebeInOrdner(id, folder?.id ?? null)
+          }
+        } : undefined}
+        className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${farbe ? `border-t-4 ${farbe.kopf}` : ''} ${istZiel && zielGruppe === key ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
+      >
+        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-gray-200 bg-white rounded-t-lg">
+          <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[var(--pm-akzent,#1a5276)]') : 'text-gray-400'}`} />
+          <span className={`text-sm font-semibold truncate ${folder ? 'text-gray-800' : 'text-gray-500'}`}>
+            {folder ? folder.name : txt('Ohne Ordner')}
+          </span>
+          <span className="shrink-0 text-xs text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">
+            {eintraege.length}
+          </span>
+          {darfTasksBearbeiten && (!person || !externSicht || zuweisbarFuerExterne(person.id, userId, externSicht)) && (
+            <span className="ml-auto flex items-center shrink-0">
+              <button
+                title={txt('Aufgabe in dieser Spalte anlegen')}
+                onClick={() => {
+                  setTaskForm({ ...emptyTaskForm, folder_id: folder?.id ?? '', ...(person ? { assignee_id: person.id } : {}) })
+                  setSubtaskParent(null)
+                  setError('')
+                  setTaskModalOpen(true)
+                }}
+                className="p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
+              >
+                <Plus size={16} />
+              </button>
+              {folder && darfGestalten && !person && (
+                <button
+                  title={txt('Spalte bearbeiten (Name, Farbe)')}
+                  onClick={() => oeffneOrdnerVerwaltung(folder)}
+                  className="p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
+                >
+                  <Pencil size={14} />
+                </button>
+              )}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 p-2 min-h-16">
+          {eintraege.length === 0
+            ? <p className="text-xs text-gray-400 py-3 text-center">{istZiel ? txt('Hier ablegen') : txt('Keine offenen Aufgaben.')}</p>
+            : eintraege.map(({ task, istKind }) => renderKarte(task, istKind, true))}
+        </div>
+      </section>
     )
   }
 
@@ -2540,82 +2727,73 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       {/* Ordner-Board: Spalte = Ordner. Spalten benennen, färben und
           ergänzen heisst Ordner pflegen; eine Karte in eine andere
           Spalte ziehen legt die Aufgabe in den anderen Ordner. */}
-      {tab === 'offen' && sicht === 'board' && (
+      {tab === 'offen' && sicht === 'board' && !istEigenesProjekt && (
+        <label className="mb-3 inline-flex items-center gap-2 py-1 text-sm text-gray-600 cursor-pointer">
+          <input type="checkbox" checked={nachPersonen} onChange={e => gliederungWaehlen(e.target.checked)} className="h-4 w-4 accent-[var(--pm-akzent,#1a5276)]" />
+          {txt('Nach Personen gliedern')}
+        </label>
+      )}
+
+      {/* Gegliedert: je Person eine Zeile zum Auf- und Zuklappen, darin
+          dieselben Spalten. Alle Zeilen scrollen gemeinsam seitlich,
+          damit gleiche Spalten untereinander stehen; der Name bleibt
+          dabei links stehen. */}
+      {tab === 'offen' && gegliedert && (
+        personenZeilen.every(z => z.person.eintraege.length === 0) && (filterTags.size > 0 || personenZeilen.length === 0) ? (
+          <p className="text-sm text-gray-500 py-8 text-center">
+            {filterTags.size > 0 ? txt('Keine offenen Aufgaben mit den gewählten Tags.') : txt('Keine offenen Tasks.')}
+          </p>
+        ) : (
+          <div className="-mx-4 px-4 overflow-x-auto pb-2">
+            <div className="flex flex-col gap-3 min-w-max">
+              {personenZeilen.map(({ person, zellen }) => {
+                const offen = !zeilenZu.has(person.id)
+                const zielKey = `zeile:${person.id}`
+                // Auf dem Namen abgelegt: übergeben, der Ordner bleibt
+                const istZiel = nimmtAn(person.id)
+                return (
+                  <section key={person.id || 'niemand'} aria-label={person.name}>
+                    <button
+                      type="button"
+                      aria-expanded={offen}
+                      onClick={() => zeileUmschalten(person.id)}
+                      onDragOver={istZiel ? e => {
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        if (zielGruppe !== zielKey) setZielGruppe(zielKey)
+                        if (einfuegen) setEinfuegen(null)
+                      } : undefined}
+                      onDrop={istZiel ? e => {
+                        e.preventDefault()
+                        const id = e.dataTransfer.getData('text/plain') || ziehtTaskId
+                        setZiehtTaskId(null)
+                        setZielGruppe(null)
+                        setEinfuegen(null)
+                        if (id) uebergebeAn(id, person.id, person.name)
+                      } : undefined}
+                      className={`sticky left-0 inline-flex items-center gap-2 max-w-[calc(100vw-2rem)] px-2 py-2 rounded-md border text-left hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] transition-colors ${istZiel && zielGruppe === zielKey ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-transparent'}`}
+                    >
+                      {offen ? <ChevronDown size={16} className="shrink-0 text-gray-400" /> : <ChevronRight size={16} className="shrink-0 text-gray-400" />}
+                      <span className={`text-sm font-semibold truncate ${person.id ? 'text-gray-800' : 'text-gray-500'}`}>{person.name}</span>
+                      <span className="shrink-0 text-xs text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{person.eintraege.length}</span>
+                    </button>
+                    {offen && (
+                      <div className="flex items-start gap-3 sm:gap-4 mt-1">
+                        {zellen.map(zelle => renderOrdnerSpalte(zelle, person))}
+                      </div>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          </div>
+        )
+      )}
+
+      {tab === 'offen' && sicht === 'board' && !gegliedert && (
         <div className="-mx-4 px-4 overflow-x-auto pb-2">
           <div className="flex items-start gap-3 sm:gap-4 min-w-max">
-            {ordnerSpalten.map(({ folder, eintraege }) => {
-              const key = folder?.id ?? 'ohne'
-              const farbe = ordnerFarbKlassen(folder?.farbe)
-              const gezogen = ziehtTaskId ? tasks.find(t => t.id === ziehtTaskId) : null
-              // Unter-Tasks wechseln den Ordner nur mit ihrem Mutter-Task
-              const istZiel = !!gezogen && !gezogen.parent_task_id && (gezogen.folder_id ?? null) !== (folder?.id ?? null)
-              // «Ohne Ordner» nur zeigen, wenn dort etwas liegt, es noch
-              // keine Ordner gibt oder gerade gezogen wird
-              if (!folder && eintraege.length === 0 && folders.length > 0 && !ziehtTaskId) return null
-              return (
-                <section
-                  key={key}
-                  onDragOver={istZiel ? e => {
-                    e.preventDefault()
-                    e.dataTransfer.dropEffect = 'move'
-                    if (zielGruppe !== key) setZielGruppe(key)
-                    if (einfuegen) setEinfuegen(null)
-                  } : undefined}
-                  onDrop={istZiel ? e => {
-                    e.preventDefault()
-                    const id = e.dataTransfer.getData('text/plain') || ziehtTaskId
-                    setZiehtTaskId(null)
-                    setZielGruppe(null)
-                    setEinfuegen(null)
-                    if (id) {
-                      if (reihenfolgeAktiv) haengeAnOrdner(id, folder?.id ?? null)
-                      else verschiebeInOrdner(id, folder?.id ?? null)
-                    }
-                  } : undefined}
-                  className={`w-[78vw] sm:w-72 shrink-0 rounded-lg border bg-gray-50/70 transition-shadow ${farbe ? `border-t-4 ${farbe.kopf}` : ''} ${istZiel && zielGruppe === key ? 'border-[var(--pm-akzent,#1a5276)] ring-2 ring-[var(--pm-akzent,#1a5276)]/40' : istZiel ? 'border-dashed border-[var(--pm-akzent,#1a5276)]/60' : 'border-gray-200'}`}
-                >
-                  <div className="flex items-center gap-2 px-3 py-2.5 border-b border-gray-200 bg-white rounded-t-lg">
-                    <Folder size={15} className={`shrink-0 ${folder ? (farbe?.symbol ?? 'text-[var(--pm-akzent,#1a5276)]') : 'text-gray-400'}`} />
-                    <span className={`text-sm font-semibold truncate ${folder ? 'text-gray-800' : 'text-gray-500'}`}>
-                      {folder ? folder.name : txt('Ohne Ordner')}
-                    </span>
-                    <span className="shrink-0 text-xs text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">
-                      {eintraege.length}
-                    </span>
-                    {darfTasksBearbeiten && (
-                      <span className="ml-auto flex items-center shrink-0">
-                        <button
-                          title={txt('Aufgabe in dieser Spalte anlegen')}
-                          onClick={() => {
-                            setTaskForm({ ...emptyTaskForm, folder_id: folder?.id ?? '' })
-                            setSubtaskParent(null)
-                            setError('')
-                            setTaskModalOpen(true)
-                          }}
-                          className="p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
-                        >
-                          <Plus size={16} />
-                        </button>
-                        {folder && darfGestalten && (
-                          <button
-                            title={txt('Spalte bearbeiten (Name, Farbe)')}
-                            onClick={() => oeffneOrdnerVerwaltung(folder)}
-                            className="p-1.5 text-gray-400 hover:text-[var(--pm-akzent,#1a5276)] hover:bg-gray-100 rounded-md transition-colors"
-                          >
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-2 p-2 min-h-16">
-                    {eintraege.length === 0
-                      ? <p className="text-xs text-gray-400 py-3 text-center">{istZiel ? txt('Hier ablegen') : txt('Keine offenen Aufgaben.')}</p>
-                      : eintraege.map(({ task, istKind }) => renderKarte(task, istKind, true))}
-                  </div>
-                </section>
-              )
-            })}
+            {ordnerSpalten.map(spalte => renderOrdnerSpalte(spalte))}
             {/* Neue Spalte = neuer Ordner */}
             {darfGestalten && (
               <button
