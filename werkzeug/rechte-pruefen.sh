@@ -66,3 +66,6 @@ psql_datei -f - < werkzeug/pruefung/92_externe.sql
 
 echo "▶ Echtzeit"
 psql_datei -f - < werkzeug/pruefung/93_echtzeit.sql
+
+echo "▶ Private Tags"
+psql_datei -f - < werkzeug/pruefung/94_private_tags.sql
