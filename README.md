@@ -274,6 +274,18 @@ Die App liefert:
 
 Die App muss in der CSP unter `connect-src` die `wss://`-Adresse ihres Supabase-Projekts erlauben. Neue Texte: 7.
 
+## Board nach Personen gegliedert (seit v1.37.0)
+
+Im Board gibt es das Häkchen **«Nach Personen gliedern»**: Jede zuständige Person bekommt eine Zeile zum Auf- und Zuklappen (Name, Anzahl offener Aufgaben), darin stehen dieselben Ordner-Spalten. Reihenfolge der Personen wie in «Nach Personen»: ich zuerst, dann alphabetisch, «Nicht zugewiesen» am Schluss.
+
+- **Ziehen in derselben Zeile** wechselt den Ordner, ohne Mail. **Ziehen in eine andere Zeile** übergibt die Aufgabe, mit derselben Rückfrage und denselben Mails wie im Personen-Board; der Ordner wechselt dabei gleich mit. Auf dem Namen abgelegt bleibt der Ordner. Mitglieder ohne offene Aufgaben erscheinen während des Ziehens unten als Ziel.
+- **«+» in einer Spalte** füllt Person und Ordner aus.
+- **Unter-Tasks** stehen bei ihrer eigenen zuständigen Person und bleiben im Ordner ihres Mutter-Tasks.
+- **Eigene Reihenfolge:** umsortiert wird innerhalb einer Zeile. Es bleibt die eine Reihenfolge des Ordners, die für alle gilt.
+- Das Häkchen und die zugeklappten Zeilen (je Projekt) merkt sich der Browser. In «Eigene Tasks» gibt es die Gliederung nicht.
+
+Keine Migration, keine neue Prop; Apps mit eigenem Wörterbuch ergänzen 2 Texte.
+
 ## Häkchen zum Schliessen (seit v1.35.0)
 
 In der Liste und in beiden Boards hat jede offene Aufgabe ein Häkchen. Es schliesst
