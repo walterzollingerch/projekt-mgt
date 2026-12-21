@@ -63,3 +63,6 @@ psql_datei -f - < werkzeug/pruefung/90_task_schutz.sql
 
 echo "▶ Externe Mitarbeitende"
 psql_datei -f - < werkzeug/pruefung/92_externe.sql
+
+echo "▶ Echtzeit"
+psql_datei -f - < werkzeug/pruefung/93_echtzeit.sql

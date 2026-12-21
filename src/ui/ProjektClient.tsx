@@ -23,6 +23,8 @@ import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
 import { neuePositionen, umEinsVerschoben, vergleicheReihenfolge } from '../logik/reihenfolge'
 import { planLesen, type ImportPlan } from '../logik/csvImport'
 import { einsetzen, machT, type Woerterbuch } from './texte'
+import { useAktualisierung } from './useAktualisierung'
+import { fuehreZusammen, gleicherWert } from '../logik/abgleich'
 import { personMitHerkunft, zuweisbarFuerExterne, type ExternSicht } from './extern'
 
 interface ProfileOption {
@@ -195,6 +197,30 @@ const emptyDetailForm = { ...leeresTaskFormular, project_id: '' }
 // Tag-IDs einer Aufgabe
 function tagIdsVon(task: TaskRow): string[] {
   return (task.tags ?? []).map(z => z.tag?.id).filter((id): id is string => !!id)
+}
+
+// Formular des Aufgaben-Dialogs aus der gespeicherten Aufgabe
+type DetailFormular = typeof emptyDetailForm
+function formularVon(task: TaskRow): DetailFormular {
+  return {
+    titel: task.titel,
+    beschreibung: task.beschreibung ?? '',
+    assignee_id: task.assignee_id ?? '',
+    due_date: task.due_date ?? '',
+    wiederholung: task.wiederholung ?? '',
+    folder_id: task.folder_id ?? '',
+    tag_ids: tagIdsVon(task),
+    project_id: task.project_id,
+    vertraulich: !!task.vertraulich,
+  }
+}
+
+const TASK_SPALTEN = '*, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))'
+
+// Nur setzen, was sich unterscheidet — sonst zeichnet jedes Signal die
+// ganze Seite neu, auch das der eigenen Änderung
+function wennAnders<T>(neu: T): (alt: T) => T {
+  return alt => (JSON.stringify(alt) === JSON.stringify(neu) ? alt : neu)
 }
 
 // Reihenfolge nach Fälligkeit — ohne Datum zuoberst, denn diese
@@ -429,6 +455,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Task-Detail
   const [detailTask, setDetailTask] = useState<TaskRow | null>(null)
   const [detailForm, setDetailForm] = useState(emptyDetailForm)
+  // Aktualisierung, während der Dialog offen ist: Felder, die hier und
+  // anderswo geändert wurden, und was sonst mit der Aufgabe geschah
+  const [detailKonflikte, setDetailKonflikte] = useState<(keyof DetailFormular)[]>([])
+  const [detailHinweis, setDetailHinweis] = useState<'' | 'geschlossen' | 'offen' | 'weg'>('')
   // Bestätigung, nachdem ein Task in ein anderes Projekt umgehängt wurde
   const [moveHinweis, setMoveHinweis] = useState<{ text: string; href?: string } | null>(null)
   const [notes, setNotes] = useState<NoteRow[]>([])
@@ -447,17 +477,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const openDetail = useCallback((task: TaskRow, mitNotizen = false) => {
     setFocusNotes(mitNotizen)
     setDetailTask(task)
-    setDetailForm({
-      titel: task.titel,
-      beschreibung: task.beschreibung ?? '',
-      assignee_id: task.assignee_id ?? '',
-      due_date: task.due_date ?? '',
-      wiederholung: task.wiederholung ?? '',
-      folder_id: task.folder_id ?? '',
-      tag_ids: tagIdsVon(task),
-      project_id: task.project_id,
-      vertraulich: !!task.vertraulich,
-    })
+    setDetailForm(formularVon(task))
+    setDetailKonflikte([])
+    setDetailHinweis('')
     setNoteText('')
     setNoteFile(null)
     setInformId('')
@@ -478,26 +500,151 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // null = Laden gescheitert
+  const ladeNotizen = async (taskId: string) => {
+    const [{ data: notizen }, { data: beobachter }] = await Promise.all([
+      supabase
+        .from('task_notes')
+        .select('id, text, file_path, file_name, created_at, author:mitarbeiter_verzeichnis!task_notes_author_id_fkey(id, full_name)')
+        .eq('task_id', taskId)
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('task_watchers')
+        .select('profile_id, profile:mitarbeiter_verzeichnis!task_watchers_profile_id_fkey(id, full_name)')
+        .eq('task_id', taskId),
+    ])
+    return { notizen: notizen as unknown as NoteRow[] | null, beobachter: beobachter as unknown as WatcherRow[] | null }
+  }
+
+  // --- Änderungen anderer übernehmen (sql/modul/19) ---
+  // Geladen wird mit dem Client der Person, die RLS entscheidet also wie
+  // beim Öffnen der Seite. Übernommen wird nur, was sicher neuer ist als
+  // der Bildschirm: Läuft gerade eine eigene Änderung oder wird eine
+  // Aufgabe gezogen, wartet der Abgleich und lädt danach frisch.
+  const laufend = useRef(0)
+  const eigenerStand = useRef(0)
+  const laedt = useRef(false)
+  const abgleichFaellig = useRef(false)
+  const gezogen = useRef(false)
+  const abgleichenRef = useRef<() => void>(() => {})
+
+  // Ersetzt fetch() für jede eigene Änderung
+  const aendern = async (url: string, init: RequestInit) => {
+    laufend.current++
+    try {
+      return await fetch(url, init)
+    } finally {
+      laufend.current--
+      eigenerStand.current++
+      // Mit Abstand, damit die Antwort zuerst in der Liste steht
+      if (abgleichFaellig.current) setTimeout(() => abgleichenRef.current(), 300)
+    }
+  }
+
+  const abgleichen = async () => {
+    if (laufend.current > 0 || gezogen.current || laedt.current) {
+      abgleichFaellig.current = true
+      return
+    }
+    laedt.current = true
+    abgleichFaellig.current = false
+    const stand = eigenerStand.current
+    const offeneId = detailTask?.id
+    try {
+      const [aufgaben, ordner, firmenTags, detail] = await Promise.all([
+        supabase.from('tasks').select(TASK_SPALTEN).eq('project_id', project.id).order('due_date', { ascending: true, nullsFirst: true }),
+        supabase.from('project_folders').select('id, project_id, name, farbe, position').eq('project_id', project.id).order('position', { ascending: true }),
+        project.company_id
+          ? supabase.from('task_tags').select('id, company_id, name, farbe, position').eq('company_id', project.company_id).order('position', { ascending: true })
+          : null,
+        offeneId ? ladeNotizen(offeneId) : null,
+      ])
+      if (stand !== eigenerStand.current || laufend.current > 0 || gezogen.current) {
+        abgleichFaellig.current = true
+        return
+      }
+      if (aufgaben.data) {
+        const neu = aufgaben.data as unknown as TaskRow[]
+        setTasks(wennAnders(neu))
+        abgleichDetailRef.current(neu, offeneId)
+      }
+      if (ordner.data) setFolders(wennAnders(ordner.data as unknown as FolderRow[]))
+      if (firmenTags?.data) {
+        const neu = firmenTags.data as unknown as TagRow[]
+        setTags(wennAnders(neu))
+        // Ein gelöschter Tag darf nicht unsichtbar weiterfiltern
+        setFilterTags(prev => {
+          const bleibt = [...prev].filter(id => neu.some(t => t.id === id))
+          return bleibt.length === prev.size ? prev : new Set(bleibt)
+        })
+      }
+      if (detail && detailIdRef.current === offeneId) {
+        if (detail.notizen) setNotes(wennAnders(detail.notizen))
+        if (detail.beobachter) setWatchers(wennAnders(detail.beobachter))
+      }
+    } catch {
+      // Kein Netz: Der nächste Anlass lädt wieder
+    } finally {
+      laedt.current = false
+      if (abgleichFaellig.current && laufend.current === 0 && !gezogen.current) setTimeout(() => abgleichenRef.current(), 300)
+    }
+  }
+
+  // Offener Dialog: Was die Person nicht angefasst hat, zieht nach; was
+  // sie geändert hat, bleibt (Regel in logik/abgleich.ts)
+  const abgleichDetail = (neueTasks: TaskRow[], offeneId?: string) => {
+    if (!detailTask || detailTask.id !== offeneId) return
+    const neu = neueTasks.find(t => t.id === offeneId)
+    if (!neu) {
+      setDetailHinweis('weg')
+      return
+    }
+    const basis = formularVon(detailTask)
+    const ziel = formularVon(neu)
+    const { konflikte } = fuehreZusammen(basis, detailForm, ziel)
+    setDetailForm(prev => fuehreZusammen(basis, prev, ziel).form)
+    setDetailKonflikte(prev => [...new Set([...prev, ...konflikte])])
+    if (neu.status !== detailTask.status) setDetailHinweis(neu.status)
+    else setDetailHinweis(prev => (prev === 'weg' ? '' : prev))
+    setDetailTask(wennAnders<TaskRow | null>(neu))
+  }
+  const abgleichDetailRef = useRef(abgleichDetail)
+  const detailIdRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    abgleichenRef.current = () => { void abgleichen() }
+    abgleichDetailRef.current = abgleichDetail
+    detailIdRef.current = detailTask?.id
+  })
+
+  useEffect(() => {
+    gezogen.current = ziehtTaskId !== null
+    if (ziehtTaskId === null && abgleichFaellig.current) setTimeout(() => abgleichenRef.current(), 300)
+  }, [ziehtTaskId])
+
+  useAktualisierung(({ projekt }) => {
+    void abgleichen()
+    // Projekt, Mitglieder und die Mutter-Titel für Externe liefert die
+    // Seite der App
+    if (projekt || externSicht) router.refresh()
+  }, { projektId: project.id, sekunden: 20 })
+
+  const [serverProjekt, setServerProjekt] = useState(initialProject)
+  if (serverProjekt !== initialProject) {
+    setServerProjekt(initialProject)
+    setProject(initialProject)
+    setMembers(initialProject.members)
+  }
+
   // Notizen (chronologisch) und Beobachter laden, sobald ein Task
   // geöffnet wird
   useEffect(() => {
     if (!detailTask) return
     let cancelled = false
     setNotesLoading(true)
-    Promise.all([
-      supabase
-        .from('task_notes')
-        .select('id, text, file_path, file_name, created_at, author:mitarbeiter_verzeichnis!task_notes_author_id_fkey(id, full_name)')
-        .eq('task_id', detailTask.id)
-        .order('created_at', { ascending: true }),
-      supabase
-        .from('task_watchers')
-        .select('profile_id, profile:mitarbeiter_verzeichnis!task_watchers_profile_id_fkey(id, full_name)')
-        .eq('task_id', detailTask.id),
-    ]).then(([{ data: noteData }, { data: watcherData }]) => {
+    ladeNotizen(detailTask.id).then(({ notizen, beobachter }) => {
       if (!cancelled) {
-        setNotes((noteData as unknown as NoteRow[]) ?? [])
-        setWatchers((watcherData as unknown as WatcherRow[]) ?? [])
+        setNotes(notizen ?? [])
+        setWatchers(beobachter ?? [])
         setNotesLoading(false)
       }
     })
@@ -682,7 +829,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       return
     }
     setLoading(true)
-    const res = await fetch('/api/aufgaben/tasks', {
+    const res = await aendern('/api/aufgaben/tasks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -707,7 +854,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setError(result.error || txt('Fehler beim Anlegen.'))
       return
     }
-    setTasks(prev => [...prev, { ...mitZustaendigem(result.task), notes: [{ count: 0 }] }])
+    setTasks(prev => [...prev.filter(t => t.id !== result.task.id), { ...mitZustaendigem(result.task), notes: [{ count: 0 }] }])
     if (weiter) {
       setTaskForm({ ...emptyTaskForm, folder_id: subtaskParent ? '' : taskForm.folder_id })
       titelRef.current?.focus()
@@ -724,7 +871,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const patchTask = async (body: Record<string, unknown>): Promise<boolean> => {
     if (!detailTask) return false
     setLoading(true)
-    const res = await fetch(`/api/aufgaben/tasks/${detailTask.id}`, {
+    const res = await aendern(`/api/aufgaben/tasks/${detailTask.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -749,7 +896,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       const next = prev.map(t => (t.id === result.task.id ? { ...mitZustaendigem(result.task), notes: t.notes } : t))
       // Wiederkehrender Task: beim Schliessen erstellt die API den
       // Folge-Task — direkt in die Liste aufnehmen
-      return result.folgeTask ? [...next, { ...result.folgeTask, notes: [{ count: 0 }] }] : next
+      return result.folgeTask ? [...next.filter(t => t.id !== result.folgeTask.id), { ...result.folgeTask, notes: [{ count: 0 }] }] : next
     })
     setDetailTask(prev => (prev ? { ...mitZustaendigem(result.task), notes: prev.notes } : mitZustaendigem(result.task)))
     return true
@@ -850,7 +997,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const handleDeleteTask = async () => {
     if (!detailTask || !confirm(txt('Task endgültig löschen? (Schliessen archiviert ihn stattdessen.)'))) return
     setLoading(true)
-    const res = await fetch(`/api/aufgaben/tasks/${detailTask.id}`, { method: 'DELETE' })
+    const res = await aendern(`/api/aufgaben/tasks/${detailTask.id}`, { method: 'DELETE' })
     setLoading(false)
     if (res.ok) {
       setTasks(prev => prev.filter(t => t.id !== detailTask.id))
@@ -886,7 +1033,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       filePath = path
     }
 
-    const res = await fetch(`/api/aufgaben/tasks/${detailTask.id}/notizen`, {
+    const res = await aendern(`/api/aufgaben/tasks/${detailTask.id}/notizen`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -900,7 +1047,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     const result = await res.json()
     setNoteSaving('')
     if (res.ok) {
-      setNotes(prev => [...prev, result.note])
+      setNotes(prev => [...prev.filter(n => n.id !== result.note.id), result.note])
       setNoteText('')
       setNoteFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -919,7 +1066,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             ? { ...(result.task ?? t), notes: [{ count: noteCount(t) + 1 }] }
             : t
         )
-        return result.folgeTask ? [...next, { ...result.folgeTask, notes: [{ count: 0 }] }] : next
+        return result.folgeTask ? [...next.filter(t => t.id !== result.folgeTask.id), { ...result.folgeTask, notes: [{ count: 0 }] }] : next
       })
       // Konnte nicht geschlossen werden (z. B. noch offene Unter-Tasks):
       // Notiz ist trotzdem gespeichert, das Fenster bleibt mit dem Grund offen
@@ -987,7 +1134,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     if (!neuerFolderName.trim()) return
     setFolderError('')
     setFolderBusyId('neu')
-    const res = await fetch(`/api/aufgaben/projekte/${project.id}/ordner`, {
+    const res = await aendern(`/api/aufgaben/projekte/${project.id}/ordner`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: neuerFolderName, farbe: neuerFolderFarbe || null }),
@@ -998,7 +1145,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setFolderError(result.error || txt('Ordner konnte nicht angelegt werden.'))
       return
     }
-    setFolders(prev => [...prev, result.folder])
+    setFolders(prev => [...prev.filter(f => f.id !== result.folder.id), result.folder])
     setNeuerFolderName('')
     setNeuerFolderFarbe('')
   }
@@ -1007,7 +1154,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     if (!editFolderName.trim()) return
     setFolderError('')
     setFolderBusyId(folderId)
-    const res = await fetch(`/api/aufgaben/ordner/${folderId}`, {
+    const res = await aendern(`/api/aufgaben/ordner/${folderId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: editFolderName, farbe: editFolderFarbe || null }),
@@ -1034,7 +1181,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     setFolderError('')
     await Promise.all(
       [nummeriert[index], nummeriert[ziel]].map(f =>
-        fetch(`/api/aufgaben/ordner/${f.id}`, {
+        aendern(`/api/aufgaben/ordner/${f.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ position: f.position }),
@@ -1057,7 +1204,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
 
     setFolderError('')
     setFolderBusyId(folder.id)
-    const res = await fetch(`/api/aufgaben/ordner/${folder.id}`, { method: 'DELETE' })
+    const res = await aendern(`/api/aufgaben/ordner/${folder.id}`, { method: 'DELETE' })
     setFolderBusyId(null)
     if (!res.ok) {
       const result = await res.json().catch(() => ({}))
@@ -1092,7 +1239,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       return next
     })
     try {
-      const res = await fetch(`/api/aufgaben/tasks/${taskId}`, {
+      const res = await aendern(`/api/aufgaben/tasks/${taskId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ folder_id: folderId }),
@@ -1153,7 +1300,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       })
     }
     try {
-      const res = await fetch(`/api/aufgaben/tasks/${taskId}`, {
+      const res = await aendern(`/api/aufgaben/tasks/${taskId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reihenfolge: neueIds, ...(ordnerWechsel ? { folder_id: zielOrdner ?? null } : {}) }),
@@ -1272,7 +1419,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     setHakenMeldung(null)
     setHakenLaeuft(prev => new Set(prev).add(task.id))
     try {
-      const res = await fetch(`/api/aufgaben/tasks/${task.id}`, {
+      const res = await aendern(`/api/aufgaben/tasks/${task.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action }),
@@ -1284,7 +1431,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       }
       setTasks(prev => {
         const next = prev.map(t => (t.id === task.id ? { ...mitZustaendigem(result.task), notes: t.notes } : t))
-        return result.folgeTask ? [...next, { ...result.folgeTask, notes: [{ count: 0 }] }] : next
+        return result.folgeTask ? [...next.filter(t => t.id !== result.folgeTask.id), { ...result.folgeTask, notes: [{ count: 0 }] }] : next
       })
       if (action === 'reaktivieren') return
       // Bei einer Wiederholung kein «Rückgängig»: der Folge-Task ist
@@ -1349,7 +1496,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     if (!confirm(frage)) return
     setZiehFehler('')
     try {
-      const res = await fetch(`/api/aufgaben/tasks/${taskId}`, {
+      const res = await aendern(`/api/aufgaben/tasks/${taskId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ assignee_id: profileId || null }),
@@ -1407,7 +1554,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     if (!neuerTagName.trim()) return
     setTagError('')
     setTagBusyId('neu')
-    const res = await fetch(`/api/aufgaben/firmen/${project.company_id}/tags`, {
+    const res = await aendern(`/api/aufgaben/firmen/${project.company_id}/tags`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: neuerTagName, farbe: neuerTagFarbe }),
@@ -1418,7 +1565,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setTagError(result.error || txt('Tag konnte nicht angelegt werden.'))
       return
     }
-    setTags(prev => [...prev, result.tag])
+    setTags(prev => [...prev.filter(t => t.id !== result.tag.id), result.tag])
     setNeuerTagName('')
   }
 
@@ -1426,7 +1573,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     if (!editTagName.trim()) return
     setTagError('')
     setTagBusyId(tagId)
-    const res = await fetch(`/api/aufgaben/tags/${tagId}`, {
+    const res = await aendern(`/api/aufgaben/tags/${tagId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: editTagName, farbe: editTagFarbe }),
@@ -1462,7 +1609,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     setTagError('')
     await Promise.all(
       [nummeriert[index], nummeriert[ziel]].map(t =>
-        fetch(`/api/aufgaben/tags/${t.id}`, {
+        aendern(`/api/aufgaben/tags/${t.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ position: t.position }),
@@ -1480,7 +1627,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
 
     setTagError('')
     setTagBusyId(tag.id)
-    const res = await fetch(`/api/aufgaben/tags/${tag.id}`, { method: 'DELETE' })
+    const res = await aendern(`/api/aufgaben/tags/${tag.id}`, { method: 'DELETE' })
     setTagBusyId(null)
     if (!res.ok) {
       const result = await res.json().catch(() => ({}))
@@ -1505,7 +1652,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const handleAddMember = async (profileId: string) => {
     setMemberError('')
     setMemberBusyId(profileId)
-    const res = await fetch(`/api/aufgaben/projekte/${project.id}/mitglieder`, {
+    const res = await aendern(`/api/aufgaben/projekte/${project.id}/mitglieder`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile_id: profileId }),
@@ -1516,7 +1663,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       // Die Antwort kann das Profil schuldig bleiben (ältere Server-
       // Fassung, RLS) — die Person steht aber in der Auswahlliste
       const member = result.member
-      setMembers(prev => [...prev, { ...member, profile: member.profile ?? profiles.find(p => p.id === profileId) ?? null }])
+      setMembers(prev => [...prev.filter(m => m.profile_id !== profileId), { ...member, profile: member.profile ?? profiles.find(p => p.id === profileId) ?? null }])
     } else {
       setMemberError(result.error || txt('Mitglied konnte nicht zugefügt werden.'))
     }
@@ -1525,7 +1672,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const handleRemoveMember = async (profileId: string) => {
     setMemberError('')
     setMemberBusyId(profileId)
-    const res = await fetch(`/api/aufgaben/projekte/${project.id}/mitglieder?profileId=${profileId}`, { method: 'DELETE' })
+    const res = await aendern(`/api/aufgaben/projekte/${project.id}/mitglieder?profileId=${profileId}`, { method: 'DELETE' })
     setMemberBusyId(null)
     if (res.ok) {
       setMembers(prev => prev.filter(m => m.profile_id !== profileId))
@@ -1538,7 +1685,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const handleMemberSicht = async (profileId: string, ganzesProjekt: boolean) => {
     setMemberError('')
     setMemberBusyId(profileId)
-    const res = await fetch(`/api/aufgaben/projekte/${project.id}/mitglieder`, {
+    const res = await aendern(`/api/aufgaben/projekte/${project.id}/mitglieder`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile_id: profileId, ganzes_projekt: ganzesProjekt }),
@@ -1560,7 +1707,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       return
     }
     setLoading(true)
-    const res = await fetch(`/api/aufgaben/projekte/${project.id}`, {
+    const res = await aendern(`/api/aufgaben/projekte/${project.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(projectForm),
@@ -1718,7 +1865,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     //    Datenbank die verlässlichere Quelle
     const { data: neueTasks } = await supabase
       .from('tasks')
-      .select('*, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))')
+      .select(TASK_SPALTEN)
       .eq('project_id', project.id)
       .order('due_date', { ascending: true, nullsFirst: true })
 
@@ -1738,7 +1885,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const tasksNeuLaden = useCallback(async () => {
     const { data } = await supabase
       .from('tasks')
-      .select('*, assignee:mitarbeiter_verzeichnis!tasks_assignee_id_fkey(id, full_name, email), notes:task_notes(count), tags:task_tag_zuordnungen(tag:task_tags(id, name, farbe))')
+      .select(TASK_SPALTEN)
       .eq('project_id', project.id)
       .order('due_date', { ascending: true, nullsFirst: true })
     if (data) setTasks(data as unknown as TaskRow[])
@@ -1766,6 +1913,38 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Status auch bei zugewiesenen, Notizen überall, wo sie beteiligt sind
   const darfInhalt = !externSicht || detailTask?.created_by === userId
   const darfStatus = darfInhalt || detailTask?.assignee_id === userId
+
+  // Felder, bei denen die eigene Eingabe noch vom Stand der anderen
+  // abweicht, mit deren Wert
+  const gespeichert = detailTask ? formularVon(detailTask) : emptyDetailForm
+  const offeneKonflikte = detailKonflikte.filter(f => !gleicherWert(detailForm[f], gespeichert[f]))
+  const konfliktFelder: Record<keyof DetailFormular, string> = {
+    titel: txt('Titel'),
+    beschreibung: txt('Beschreibung'),
+    assignee_id: txt('Zuständig'),
+    due_date: txt('Fertigstellungsdatum'),
+    wiederholung: txt('Wiederholung'),
+    folder_id: txt('Ordner'),
+    tag_ids: txt('Tags'),
+    project_id: txt('Projekt'),
+    vertraulich: txt('Vertraulich'),
+  }
+  const konfliktWert = (feld: keyof DetailFormular): string => {
+    if (!detailTask) return ''
+    switch (feld) {
+      case 'assignee_id': return detailTask.assignee?.full_name ?? txt('Nicht zugewiesen')
+      case 'due_date': return hatFaelligkeit(detailTask.due_date) ? formatDate(detailTask.due_date) : txt('Ohne Fälligkeitsdatum')
+      case 'wiederholung': return wiederholungLabels(txt)[detailTask.wiederholung ?? ''] ?? '–'
+      case 'folder_id': return folders.find(f => f.id === detailTask.folder_id)?.name ?? '–'
+      case 'tag_ids': return tagsVonTask(detailTask.tags, tags).map(t => t.name).join(', ') || '–'
+      case 'vertraulich': return detailTask.vertraulich ? txt('Ja') : txt('Nein')
+      default: return String(gespeichert[feld]) || '–'
+    }
+  }
+  const uebernehmeAndere = () => {
+    setDetailForm(f => ({ ...f, ...Object.fromEntries(offeneKonflikte.map(feld => [feld, gespeichert[feld]])) }))
+    setDetailKonflikte([])
+  }
 
   // Unter-Tasks des geöffneten Tasks (für Anzeige und Abschluss-Sperre)
   const detailKinder = detailTask ? tasks.filter(t => t.parent_task_id === detailTask.id) : []
@@ -2753,6 +2932,30 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             onKeyDown={detailTask.status === 'offen' && darfInhalt ? enterSpeichert(handleSaveDetail, loading || noteSaving !== '') : undefined}
           >
             {error && <p className="text-sm text-red-600">{error}</p>}
+            {detailHinweis && (
+              <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                {detailHinweis === 'weg'
+                  ? txt('Diese Aufgabe wurde inzwischen gelöscht oder verschoben, oder du hast keinen Zugriff mehr. Änderungen lassen sich nicht mehr speichern.')
+                  : detailHinweis === 'geschlossen'
+                    ? txt('Diese Aufgabe wurde inzwischen von jemand anderem geschlossen.')
+                    : txt('Diese Aufgabe wurde inzwischen von jemand anderem wieder geöffnet.')}
+              </p>
+            )}
+            {offeneKonflikte.length > 0 && detailTask.status === 'offen' && darfInhalt && (
+              <div role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 flex flex-col gap-2">
+                <p>{txt('Jemand anderes hat diese Aufgabe inzwischen auch geändert. Beim Speichern gilt deine Eingabe.')}</p>
+                <ul className="flex flex-col gap-1">
+                  {offeneKonflikte.map(feld => (
+                    <li key={feld} className="break-words whitespace-pre-wrap max-h-32 overflow-y-auto">
+                      <strong>{konfliktFelder[feld]}:</strong> {konfliktWert(feld)}
+                    </li>
+                  ))}
+                </ul>
+                <button type="button" onClick={uebernehmeAndere} className="self-start font-semibold underline">
+                  {txt('Diese Werte übernehmen')}
+                </button>
+              </div>
+            )}
             {detailTask.vertraulich && (
               <p className="self-start inline-flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-1">
                 <Lock size={12} />
@@ -3665,7 +3868,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               variant="outline"
               onClick={async () => {
                 const neu = project.status === 'aktiv' ? 'archiviert' : 'aktiv'
-                const res = await fetch(`/api/aufgaben/projekte/${project.id}`, {
+                const res = await aendern(`/api/aufgaben/projekte/${project.id}`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ status: neu }),
