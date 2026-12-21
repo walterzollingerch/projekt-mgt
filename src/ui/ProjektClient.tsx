@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useState, useCallback, useRef, type DragEvent } from 'react'
-import { ArrowLeft, Plus, Search, Users, Archive, RotateCcw, CheckCircle2, Trash2, Pencil, MessageSquare, UserPlus, UserMinus, Paperclip, Bell, X, Repeat, Folder, FolderTree, ChevronDown, ChevronRight, ArrowUp, ArrowDown, Tags, FileUp, Sparkles, LayoutList, Columns3, CornerDownRight, Lock, ArrowDownUp, CalendarOff } from 'lucide-react'
+import { ArrowLeft, Plus, Search, Users, Archive, RotateCcw, CheckCircle2, Circle, Trash2, Pencil, MessageSquare, UserPlus, UserMinus, Paperclip, Bell, X, Repeat, Folder, FolderTree, ChevronDown, ChevronRight, ArrowUp, ArrowDown, Tags, FileUp, Sparkles, LayoutList, Columns3, CornerDownRight, Lock, ArrowDownUp, CalendarOff } from 'lucide-react'
 import Button from './komponenten/Button'
 import Badge from './komponenten/Badge'
 import Modal from './komponenten/Modal'
@@ -387,6 +387,15 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const [ziehtTaskId, setZiehtTaskId] = useState<string | null>(null)
   const [zielGruppe, setZielGruppe] = useState<string | null>(null)
   const [ziehFehler, setZiehFehler] = useState('')
+  // Häkchen in Liste und Boards: welche Aufgaben gerade gespeichert
+  // werden, und die Meldung danach (mit «Rückgängig» oder als Fehler)
+  const [hakenLaeuft, setHakenLaeuft] = useState<Set<string>>(new Set())
+  const [hakenMeldung, setHakenMeldung] = useState<{ text: string; fehler?: boolean; zurueck?: TaskRow } | null>(null)
+  useEffect(() => {
+    if (!hakenMeldung) return
+    const timer = setTimeout(() => setHakenMeldung(null), 10_000)
+    return () => clearTimeout(timer)
+  }, [hakenMeldung])
   // Eigene Reihenfolge: Einfügemarke beim Ziehen über eine Aufgabe
   const [einfuegen, setEinfuegen] = useState<Einfuegen | null>(null)
   // Eingeklappte Ordner-Sektionen ('ohne' = Aufgaben ohne Ordner)
@@ -1256,6 +1265,74 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     )
   }
 
+  // Häkchen an der Aufgabe: schliessen, ohne sie zu öffnen. Derselbe
+  // Aufruf wie im Aufgaben-Dialog, also gleiche Rechte, Mails und
+  // Folge-Tasks. `setzeStatus` dient auch dem «Rückgängig» danach.
+  const setzeStatus = async (task: TaskRow, action: 'schliessen' | 'reaktivieren') => {
+    setHakenMeldung(null)
+    setHakenLaeuft(prev => new Set(prev).add(task.id))
+    try {
+      const res = await fetch(`/api/aufgaben/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setHakenMeldung({ text: result.error || txt('Fehler beim Speichern.'), fehler: true })
+        return
+      }
+      setTasks(prev => {
+        const next = prev.map(t => (t.id === task.id ? { ...mitZustaendigem(result.task), notes: t.notes } : t))
+        return result.folgeTask ? [...next, { ...result.folgeTask, notes: [{ count: 0 }] }] : next
+      })
+      if (action === 'reaktivieren') return
+      // Bei einer Wiederholung kein «Rückgängig»: der Folge-Task ist
+      // schon da und bliebe stehen — dort fragt schliesseAusListe vorher
+      setHakenMeldung(result.folgeTask
+        ? { text: txt('«{0}» ist geschlossen, der nächste Task ist angelegt.', task.titel) }
+        : { text: txt('«{0}» ist geschlossen und liegt im Archiv.', task.titel), zurueck: task })
+    } catch {
+      setHakenMeldung({ text: txt('Fehler beim Speichern.'), fehler: true })
+    } finally {
+      setHakenLaeuft(prev => {
+        const next = new Set(prev)
+        next.delete(task.id)
+        return next
+      })
+    }
+  }
+
+  const schliesseAusListe = (task: TaskRow) => {
+    if (task.wiederholung && hatFaelligkeit(task.due_date)
+      && !confirm(txt('«{0}» wiederholt sich: Beim Schliessen entsteht gleich der nächste Task. Schliessen?', task.titel))) return
+    void setzeStatus(task, 'schliessen')
+  }
+
+  const renderHaken = (task: TaskRow) => {
+    // Externe nur bei eigenen Aufgaben, wie im Aufgaben-Dialog
+    const darf = darfTasksBearbeiten && (!externSicht || task.created_by === userId || task.assignee_id === userId)
+    if (!darf || task.status !== 'offen') return null
+    const offeneKinder = tasks.filter(t => t.parent_task_id === task.id && t.status === 'offen').length
+    return (
+      <span className="shrink-0 -my-2 -ml-2 inline-flex" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+        <button
+          type="button"
+          disabled={offeneKinder > 0 || hakenLaeuft.has(task.id)}
+          onClick={() => schliesseAusListe(task)}
+          title={offeneKinder > 0
+            ? txt('Erst möglich, wenn alle Unter-Tasks geschlossen sind ({0} offen)', offeneKinder)
+            : txt('Schliessen & archivieren')}
+          aria-label={txt('«{0}» schliessen', task.titel)}
+          className="group/haken p-2 rounded-full text-gray-400 enabled:hover:text-green-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        >
+          <Circle size={20} className="group-enabled/haken:group-hover/haken:hidden" />
+          <CheckCircle2 size={20} className="hidden group-enabled/haken:group-hover/haken:block" />
+        </button>
+      </span>
+    )
+  }
+
   // Karte im Personen-Board in die Spalte einer anderen Person
   // gezogen: die Zuständigkeit wechselt ('' = niemand). Das ist
   // dieselbe Änderung wie im Aufgaben-Dialog und verschickt dieselben
@@ -1790,6 +1867,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       title={!ziehbar ? undefined : reihenfolgeAktiv ? txt('Öffnen — oder ziehen, um die Reihenfolge zu ändern') : txt('Öffnen — oder in einen anderen Ordner ziehen')}
       className={`w-full text-left bg-white rounded-lg border border-gray-200 shadow-sm p-4 hover:border-[var(--pm-akzent,#1a5276)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-akzent,#1a5276)] cursor-pointer transition-colors flex items-start sm:items-center justify-between gap-3 ${ziehtTaskId === task.id ? 'opacity-50' : ''} ${istKind ? 'ml-3 w-[calc(100%-0.75rem)] sm:ml-6 sm:w-[calc(100%-1.5rem)] border-l-4 border-l-[var(--pm-akzent-mittel,#d4e6f1)]' : ''}`}
     >
+      {renderHaken(task)}
       <div className="min-w-0 flex-1">
         {/* Auf dem Handy zwei Zeilen: bei den üblichen langen Titeln
             («TASK 1398: Prüfen & Auswahl ob man …») lässt eine einzelne
@@ -1927,7 +2005,10 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             <span className="truncate">{mutterTitel[task.parent_task_id]}</span>
           </div>
         )}
-        <div className="font-medium text-sm text-gray-800 line-clamp-3">{task.titel}</div>
+        <div className="flex items-start gap-1">
+          {renderHaken(task)}
+          <div className="min-w-0 font-medium text-sm text-gray-800 line-clamp-3">{task.titel}</div>
+        </div>
         {tagsVonTask(task.tags, tags).length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {tagsVonTask(task.tags, tags).map(t => (
@@ -2005,6 +2086,24 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         <ArrowLeft size={15} /> {zurueckQuery ? txt('Zurück zur Übersicht') : txt('Alle Projekte')}
       </Link>
 
+      {/* Unten am Bildschirm: die Liste ist oft weit gescrollt, oben
+          sähe niemand das «Rückgängig» */}
+      {hakenMeldung && (
+        <div
+          role={hakenMeldung.fehler ? 'alert' : 'status'}
+          className={`fixed z-[1100] left-1/2 -translate-x-1/2 bottom-[calc(1rem+env(safe-area-inset-bottom))] w-[calc(100%-2rem)] sm:w-auto sm:max-w-lg flex items-center gap-3 rounded-lg shadow-lg px-4 py-3 text-sm text-white ${hakenMeldung.fehler ? 'bg-red-700' : 'bg-gray-800'}`}
+        >
+          <span className="min-w-0 flex-1 line-clamp-2">{hakenMeldung.text}</span>
+          {hakenMeldung.zurueck && (
+            <button type="button" className="shrink-0 font-semibold underline" onClick={() => { if (hakenMeldung.zurueck) void setzeStatus(hakenMeldung.zurueck, 'reaktivieren') }}>
+              {txt('Rückgängig')}
+            </button>
+          )}
+          <button type="button" className="shrink-0 p-1 opacity-80 hover:opacity-100" title={txt('Meldung ausblenden')} aria-label={txt('Meldung ausblenden')} onClick={() => setHakenMeldung(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {moveHinweis && (
         <div className="mb-4 p-3 rounded-md bg-green-50 border border-green-200 text-sm text-green-800 flex items-center justify-between gap-3">
           <span>✓ {moveHinweis.text}</span>

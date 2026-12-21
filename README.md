@@ -261,6 +261,15 @@ Die App liefert:
 2. Eine Route unter `url`. Sie nimmt `EinladenEingabe` (POST, JSON) und antwortet mit `EinladenAntwort`: `{ member, mail }` bei einem neuen Konto, `{ erneut: true, mail }`, wenn dieselbe Adresse ihre Einladung nochmals bekommt, `{ error }` bei einem Fehler. `member` ist die Zeile aus `project_members` samt `profile` (`id, full_name, email, extern, arbeitet_fuer`).
 3. Die Berechtigung prüft die Route selbst nochmals. Die Prop blendet nur das Formular ein.
 
+## Häkchen zum Schliessen (seit v1.35.0)
+
+In der Liste und in beiden Boards hat jede offene Aufgabe ein Häkchen. Es schliesst
+sie über dieselbe Route wie «Schliessen & archivieren» im Dialog: gleiche Rechte
+(Externe nur eigene Aufgaben), gleiche Mails, gesperrt bei offenen Unter-Tasks.
+Danach steht unten 10 Sekunden lang «Rückgängig». Bei einer Wiederholung fragt das
+Häkchen vorher und bietet kein «Rückgängig», weil der Folge-Task schon angelegt ist.
+Keine Migration, keine neue Prop; Apps mit eigenem Wörterbuch ergänzen 7 Texte.
+
 ## Eigene Reihenfolge (seit v1.32.0)
 
 Neben «Nach Datum» und «Nach Tags» gibt es die Sortierung **«Eigene Reihenfolge»**. Wer sie wählt, kann offene Aufgaben in der Liste und im Ordner-Board mit der Maus an eine andere Stelle ziehen oder mit ↑/↓ um einen Platz verschieben (auf Handy und Tablet nur so). Unter-Aufgaben lassen sich innerhalb ihres Mutter-Tasks umsortieren; ein Mutter-Task kann dabei auch in einen anderen Ordner wandern.
