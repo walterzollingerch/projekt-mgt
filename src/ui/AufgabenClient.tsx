@@ -990,6 +990,7 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
         onClose={() => { setNeuePrivate([]); setTaskModalOpen(false) }}
         title={txt('Neue Aufgabe')}
         size="lg"
+        nurMitKnopf
         footer={
           <>
             <Button variant="ghost" onClick={() => { setNeuePrivate([]); setTaskModalOpen(false) }}>{txt('Abbrechen')}</Button>
