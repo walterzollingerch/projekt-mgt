@@ -12,18 +12,33 @@ import { useEffect, useRef, useState } from 'react'
 // Der negative Rand lässt die Reihe auf dem Handy bis an den
 // Bildschirmrand laufen, damit die nächste Spalte anschneidet und als
 // «da kommt noch mehr» sichtbar ist.
+// Scrollt nicht das Fenster, sondern ein Bereich der App (Zermatt: das
+// <main> des Arbeitsbereichs), rechnet der Browser für «sticky» dessen
+// Innenabstand ab: Der Balken schwebte um diesen Abstand über dem Rand.
+function innenabstandUnten(el: HTMLElement): number {
+  for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
+    const stil = getComputedStyle(e)
+    if (/auto|scroll/.test(stil.overflowY)) return parseFloat(stil.paddingBottom) || 0
+  }
+  return 0
+}
+
 export default function BoardRahmen({ children }: { children: React.ReactNode }) {
   const boardRef = useRef<HTMLDivElement>(null)
   const inhaltRef = useRef<HTMLDivElement>(null)
   const balkenRef = useRef<HTMLDivElement>(null)
   // Breite des ganzen Boards; 0 = es passt, kein Balken nötig
   const [breite, setBreite] = useState(0)
+  const [abstand, setAbstand] = useState(0)
 
   useEffect(() => {
     const board = boardRef.current
     const inhalt = inhaltRef.current
     if (!board || !inhalt) return
-    const messen = () => setBreite(board.scrollWidth > board.clientWidth ? board.scrollWidth : 0)
+    const messen = () => {
+      setBreite(board.scrollWidth > board.clientWidth ? board.scrollWidth : 0)
+      setAbstand(innenabstandUnten(board))
+    }
     messen()
     const beobachter = new ResizeObserver(messen)
     beobachter.observe(board)
@@ -69,8 +84,9 @@ export default function BoardRahmen({ children }: { children: React.ReactNode })
           ref={balkenRef}
           aria-hidden="true"
           tabIndex={-1}
+          style={{ bottom: -abstand }}
           onScroll={() => angleichen(balkenRef.current, boardRef.current)}
-          className="sticky bottom-0 z-10 -mx-4 overflow-x-scroll overflow-y-hidden bg-white/90 border-t border-gray-200 [@media(pointer:coarse)]:hidden [&::-webkit-scrollbar]:h-3.5! [&::-webkit-scrollbar-thumb]:rounded-full! [&::-webkit-scrollbar-thumb]:border-[3px]! [&::-webkit-scrollbar-thumb]:border-solid! [&::-webkit-scrollbar-thumb]:border-transparent! [&::-webkit-scrollbar-thumb]:bg-gray-400! [&::-webkit-scrollbar-thumb]:bg-clip-padding!"
+          className="sticky z-10 -mx-4 overflow-x-scroll overflow-y-hidden bg-white/90 border-t border-gray-200 [@media(pointer:coarse)]:hidden [&::-webkit-scrollbar]:h-3.5! [&::-webkit-scrollbar-thumb]:rounded-full! [&::-webkit-scrollbar-thumb]:border-[3px]! [&::-webkit-scrollbar-thumb]:border-solid! [&::-webkit-scrollbar-thumb]:border-transparent! [&::-webkit-scrollbar-thumb]:bg-gray-400! [&::-webkit-scrollbar-thumb]:bg-clip-padding!"
         >
           <div style={{ width: breite }} className="h-px" />
         </div>
