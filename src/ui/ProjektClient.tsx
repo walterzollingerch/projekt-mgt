@@ -6,6 +6,7 @@ import { ArrowLeft, Plus, Search, Users, Archive, RotateCcw, CheckCircle2, Circl
 import Button from './komponenten/Button'
 import Badge from './komponenten/Badge'
 import Modal from './komponenten/Modal'
+import BoardRahmen from './komponenten/BoardRahmen'
 import TagChip from './komponenten/TagChip'
 import TextMitLinks from './komponenten/TextMitLinks'
 import LinksAusText from './komponenten/LinksAusText'
@@ -844,6 +845,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   const darfVerwalten = isManager && !istEigenesProjekt
   // Wirksame Ansicht: im eigenen Projekt gibt es kein Personen-Board
   const sicht: Ansicht = istEigenesProjekt && ansicht === 'personen' ? 'ordner' : ansicht
+  // Boards nutzen die ganze Fensterbreite, damit mehr Spalten Platz haben;
+  // Liste und Archiv bleiben in der gut lesbaren Breite
+  const volleBreite = tab === 'offen' && sicht !== 'ordner'
   // Eigene Reihenfolge (sql/modul/17): umsortiert wird in der Liste
   // und im Ordner-Board. Nicht im Personen-Board — dort heisst Ziehen
   // «übergeben» — und nicht, solange ein Tag-Filter Aufgaben
@@ -1173,7 +1177,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // wer Text ins Notizfeld schreibt, erwartet, dass er gespeichert wird.
   const notizAngefangen = !!noteText.trim() || !!noteFile
 
-  // Detail-Fenster schliessen (X, Escape, Klick daneben): eine
+  // Detail-Fenster schliessen (Abbrechen, X; ohne Bearbeitungsrecht
+  // auch Escape und Klick daneben): eine
   // angefangene Notiz nicht kommentarlos wegwerfen
   const detailSchliessen = () => {
     if (notizAngefangen && !confirm(txt('Die Notiz ist noch nicht angefügt. Fenster trotzdem schliessen und die Notiz verwerfen?'))) return
@@ -2022,6 +2027,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   // Status auch bei zugewiesenen, Notizen überall, wo sie beteiligt sind
   const darfInhalt = !externSicht || detailTask?.created_by === userId
   const darfStatus = darfInhalt || detailTask?.assignee_id === userId
+  const detailBearbeitbar = darfInhalt && detailTask?.status === 'offen'
 
   // Felder, bei denen die eigene Eingabe noch vom Stand der anderen
   // abweicht, mit deren Wert
@@ -2463,7 +2469,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
   }
 
   return (
-    <div className={eingebettet ? undefined : "max-w-5xl mx-auto px-4 py-6 sm:py-8"}>
+    <div className={eingebettet ? undefined : `${volleBreite ? '' : 'max-w-5xl '}mx-auto px-4 py-6 sm:py-8`}>
       <Link href={zurueckHref} className="inline-flex items-center gap-1 py-1 text-sm text-[var(--pm-akzent,#1a5276)] hover:underline mb-4">
         <ArrowLeft size={15} /> {zurueckQuery ? txt('Zurück zur Übersicht') : txt('Alle Projekte')}
       </Link>
@@ -2677,12 +2683,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             {filterTags.size > 0 ? txt('Keine offenen Aufgaben mit den gewählten Tags.') : txt('Keine offenen Tasks.')}
           </p>
         ) : (
-          // Spalten nebeneinander, bei Bedarf seitlich scrollbar. Der
-          // negative Rand lässt die Reihe auf dem Handy bis an den
-          // Bildschirmrand laufen, damit die nächste Spalte anschneidet
-          // und als «da kommt noch mehr» sichtbar ist.
-          <div className="-mx-4 px-4 overflow-x-auto pb-2">
-            <div className="flex items-start gap-3 sm:gap-4 min-w-max">
+          <BoardRahmen>
+            <div className="flex items-start gap-3 sm:gap-4">
               {personenSpalten.map(spalte => {
                 // Ablageziel: die Spalte einer ANDEREN Person, die Mitglied
                 // ist (nur Mitglieder können zuständig sein), oder «Nicht
@@ -2739,7 +2741,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 )
               })}
             </div>
-          </div>
+          </BoardRahmen>
         )
       )}
 
@@ -2763,8 +2765,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             {filterTags.size > 0 ? txt('Keine offenen Aufgaben mit den gewählten Tags.') : txt('Keine offenen Tasks.')}
           </p>
         ) : (
-          <div className="-mx-4 px-4 overflow-x-auto pb-2">
-            <div className="flex flex-col gap-3 min-w-max">
+          <BoardRahmen>
+            <div className="flex flex-col gap-3">
               {personenZeilen.map(({ person, zellen }) => {
                 const offen = !zeilenZu.has(person.id)
                 const zielKey = `zeile:${person.id}`
@@ -2805,13 +2807,13 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                 )
               })}
             </div>
-          </div>
+          </BoardRahmen>
         )
       )}
 
       {tab === 'offen' && sicht === 'board' && !gegliedert && (
-        <div className="-mx-4 px-4 overflow-x-auto pb-2">
-          <div className="flex items-start gap-3 sm:gap-4 min-w-max">
+        <BoardRahmen>
+          <div className="flex items-start gap-3 sm:gap-4">
             {ordnerSpalten.map(spalte => renderOrdnerSpalte(spalte))}
             {/* Neue Spalte = neuer Ordner */}
             {darfGestalten && (
@@ -2824,7 +2826,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               </button>
             )}
           </div>
-        </div>
+        </BoardRahmen>
       )}
 
       {tab === 'offen' && sicht === 'ordner' && (
@@ -2957,6 +2959,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         onClose={() => { setSubtaskParent(null); setNeuePrivate([]); setTaskModalOpen(false) }}
         title={subtaskParent ? txt('Neuer Unter-Task') : txt('Neuer Task')}
         size="lg"
+        nurMitKnopf
         footer={
           <>
             <Button variant="ghost" onClick={() => { setNeuePrivate([]); setTaskModalOpen(false) }}>{txt('Abbrechen')}</Button>
@@ -3097,6 +3100,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         onClose={detailSchliessen}
         title={detailTask?.status === 'geschlossen' ? txt('Task (archiviert)') : txt('Task')}
         size="xl"
+        // Archiviert oder nur lesbar: nichts zu verlieren ausser einer
+        // Notiz, und nach der fragt detailSchliessen
+        nurMitKnopf={detailBearbeitbar}
         footer={
           detailTask ? (
             <>
@@ -3110,6 +3116,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
               )}
               {!darfStatus ? null : detailTask.status === 'offen' ? (
                 <>
+                  {detailBearbeitbar && <Button variant="ghost" onClick={detailSchliessen}>{txt('Abbrechen')}</Button>}
                   <Button
                     variant="secondary"
                     onClick={handleClose}

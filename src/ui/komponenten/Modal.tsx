@@ -10,14 +10,20 @@ interface ModalProps {
   children: React.ReactNode
   size?: 'sm' | 'md' | 'lg' | 'xl'
   footer?: React.ReactNode
+  /**
+   * Fenster mit Eingaben: Klick daneben und Escape schliessen nicht,
+   * sonst wären die Änderungen mit einem Fehlklick weg. Hinaus geht es
+   * nur über die Schaltflächen (Abbrechen, Speichern) und das X.
+   */
+  nurMitKnopf?: boolean
 }
 
-export default function Modal({ open, onClose, title, children, size = 'md', footer }: ModalProps) {
+export default function Modal({ open, onClose, title, children, size = 'md', footer, nurMitKnopf = false }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape' && !nurMitKnopf) onClose()
     }
     if (open) {
       document.addEventListener('keydown', handleKey)
@@ -27,7 +33,7 @@ export default function Modal({ open, onClose, title, children, size = 'md', foo
       document.removeEventListener('keydown', handleKey)
       document.body.style.overflow = ''
     }
-  }, [open, onClose])
+  }, [open, onClose, nurMitKnopf])
 
   if (!open) return null
 
@@ -47,7 +53,7 @@ export default function Modal({ open, onClose, title, children, size = 'md', foo
       // Ein Modal gehört über alles andere, deshalb hier bewusst hoch.
       ref={overlayRef}
       className="fixed inset-0 z-[1200] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm"
-      onClick={(e) => { if (e.target === overlayRef.current) onClose() }}
+      onClick={(e) => { if (!nurMitKnopf && e.target === overlayRef.current) onClose() }}
     >
       {/* Mobile: Bottom-Sheet, Desktop: zentriertes Modal */}
       <div className={cn('bg-white rounded-t-2xl sm:rounded-xl shadow-2xl w-full flex flex-col max-h-[92vh] sm:max-h-[90vh]', sizeClasses[size])}>

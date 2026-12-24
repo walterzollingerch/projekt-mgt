@@ -168,6 +168,10 @@ Zusätzlich tragen Titel und Abschnittstitel die Klassen `pm-titel` (Projektname
 
 `<AufgabenClient eingebettet />` und `<ProjektClient eingebettet />` lassen den eigenen Rahmen weg (keine Breite `max-w-5xl`, kein Innenabstand); in der Übersicht fällt dazu der Titel «Projekt-Mgt» weg. Für Apps, die die Seite in ihre eigene Navigation mit eigenem Seitentitel stellen (Zermatt: Backstage).
 
+Die Boards (Ordner und Personen) nehmen ohne `eingebettet` die ganze Fensterbreite, Liste und Archiv bleiben bei `max-w-5xl`. Eingebettet bestimmt die App die Breite. Der seitliche Scrollbalken der Boards klebt am unteren Bildrand (`BoardRahmen.tsx`, `position: sticky`): Ein umschliessendes Element der App mit `overflow: hidden` oder `auto` hebt das auf.
+
+Fenster zum Erfassen und Bearbeiten von Aufgaben schliessen nur über «Abbrechen», «Speichern» oder das X, nicht mit Escape oder einem Klick daneben (`nurMitKnopf` am `Modal`).
+
 ## Tägliche Aufgaben-Mail
 
 In der Übersicht steht unter dem Titel das Häkchen **«Tägliche Mail mit meinen offenen Aufgaben»**. Wer es setzt, bekommt an jedem Arbeitstag eine Mail mit allen ihm zugewiesenen offenen Aufgaben, in zwei Abschnitten:
