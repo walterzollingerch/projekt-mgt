@@ -11,6 +11,7 @@ import TagChip from './komponenten/TagChip'
 import TextMitLinks from './komponenten/TextMitLinks'
 import LinksAusText from './komponenten/LinksAusText'
 import TagAuswahl from './komponenten/TagAuswahl'
+import WiederholungFeld, { wiederholungKurz, wiederholungLang } from './komponenten/WiederholungFeld'
 import { enterSpeichert } from './komponenten/enterSpeichert'
 import Input from './komponenten/Input'
 import { createClient } from './supabaseBrowser'
@@ -23,6 +24,7 @@ import EinladenFormular, { type EinladenAngebot } from './komponenten/EinladenFo
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
 import { TAG_FARBEN, TAG_CHIP_WAEHLBAR, ordnerFarbKlassen, passtZuTags, tagsVonTask, type TagFarbe, type TagModus, type TagRow, type TaskTagRef } from '../logik/tags'
 import { hatFaelligkeit, vergleicheFaelligkeit } from '../logik/faelligkeit'
+import { wiederholungAlsWert, wiederholungAusWert } from '../logik/wiederholung'
 import { neuePositionen, umEinsVerschoben, vergleicheReihenfolge } from '../logik/reihenfolge'
 import { planLesen, type ImportPlan } from '../logik/csvImport'
 import { einsetzen, machT, type Woerterbuch } from './texte'
@@ -100,6 +102,8 @@ interface TaskRow {
   due_date: string | null
   status: 'offen' | 'geschlossen'
   wiederholung: 'woechentlich' | 'monatlich' | 'jaehrlich' | null
+  /* Jede wievielte Woche usw. (sql/modul/21); fehlend = 1 */
+  wiederholung_intervall?: number
   parent_task_id: string | null
   folder_id: string | null
   /* Eigene Reihenfolge in Ordner bzw. Mutter-Task (sql/modul/17);
@@ -115,12 +119,6 @@ interface TaskRow {
   /* Tags aus dem Embed task_tag_zuordnungen(tag:task_tags(...)) */
   tags?: TaskTagRef[]
 }
-
-const wiederholungLabels = (txt: (d: string) => string): Record<string, string> => ({
-  woechentlich: txt('Jede Woche am gleichen Tag'),
-  monatlich: txt('Jeden Monat am gleichen Tag'),
-  jaehrlich: txt('Jedes Jahr am gleichen Tag'),
-})
 
 function noteCount(task: TaskRow): number {
   return task.notes?.[0]?.count ?? 0
@@ -210,7 +208,7 @@ function formularVon(task: TaskRow): DetailFormular {
     beschreibung: task.beschreibung ?? '',
     assignee_id: task.assignee_id ?? '',
     due_date: task.due_date ?? '',
-    wiederholung: task.wiederholung ?? '',
+    wiederholung: wiederholungAlsWert(task.wiederholung, task.wiederholung_intervall),
     folder_id: task.folder_id ?? '',
     tag_ids: tagIdsVon(task),
     project_id: task.project_id,
@@ -914,6 +912,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setError(txt('Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum.'))
       return
     }
+    const rhythmus = wiederholungAusWert(taskForm.wiederholung)
+    if (rhythmus.intervall === null) {
+      setError(txt('Der Rhythmus muss eine ganze Zahl von 1 bis 99 sein.'))
+      return
+    }
     setLoading(true)
     const res = await aendern('/api/aufgaben/tasks', {
       method: 'POST',
@@ -925,7 +928,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
         assignee_id: taskForm.assignee_id || null,
         // Leer = ohne Fälligkeitsdatum
         due_date: taskForm.due_date || null,
-        wiederholung: taskForm.wiederholung || null,
+        wiederholung: rhythmus.regel,
+        wiederholung_intervall: rhythmus.intervall,
         parent_task_id: subtaskParent?.id ?? null,
         // Unter-Tasks landen im Ordner ihres Mutter-Tasks
         folder_id: subtaskParent ? null : (taskForm.folder_id || null),
@@ -1003,6 +1007,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       setError(txt('Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum.'))
       return
     }
+    const rhythmus = wiederholungAusWert(detailForm.wiederholung)
+    if (rhythmus.intervall === null) {
+      setError(txt('Der Rhythmus muss eine ganze Zahl von 1 bis 99 sein.'))
+      return
+    }
     // Angefangene Notiz zuerst anfügen — scheitert das, bleibt das
     // Fenster mit der Meldung offen und nichts ist halb gespeichert
     if (notizAngefangen && !(await handleAddNote(false))) return
@@ -1021,7 +1030,8 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
       assignee_id: detailForm.assignee_id || null,
       // Leer = Fälligkeitsdatum wegnehmen
       due_date: detailForm.due_date || null,
-      wiederholung: detailForm.wiederholung || null,
+      wiederholung: rhythmus.regel,
+      wiederholung_intervall: rhythmus.intervall,
       // Beim Umhängen fällt die Ordner-Zuordnung serverseitig weg
       folder_id: zielProjekt ? null : (detailForm.folder_id || null),
       tag_ids: firmenwechsel ? [] : detailForm.tag_ids,
@@ -2049,7 +2059,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
     switch (feld) {
       case 'assignee_id': return detailTask.assignee?.full_name ?? txt('Nicht zugewiesen')
       case 'due_date': return hatFaelligkeit(detailTask.due_date) ? formatDate(detailTask.due_date) : txt('Ohne Fälligkeitsdatum')
-      case 'wiederholung': return wiederholungLabels(txt)[detailTask.wiederholung ?? ''] ?? '–'
+      case 'wiederholung': return detailTask.wiederholung ? wiederholungLang(txt, detailTask.wiederholung, detailTask.wiederholung_intervall) : '–'
       case 'folder_id': return folders.find(f => f.id === detailTask.folder_id)?.name ?? '–'
       case 'tag_ids': return tagsVonTask(detailTask.tags, tags).map(t => t.name).join(', ') || '–'
       case 'vertraulich': return detailTask.vertraulich ? txt('Ja') : txt('Nein')
@@ -2186,9 +2196,9 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
           )}
           <span>{task.assignee ? task.assignee.full_name : txt('Nicht zugewiesen')}</span>
           {task.wiederholung && (
-            <span className="inline-flex items-center gap-1" title={wiederholungLabels(txt)[task.wiederholung]}>
+            <span className="inline-flex items-center gap-1" title={wiederholungLang(txt, task.wiederholung, task.wiederholung_intervall)}>
               <Repeat size={12} />
-              {task.wiederholung === 'woechentlich' ? txt('wöchentlich') : task.wiederholung === 'monatlich' ? txt('monatlich') : txt('jährlich')}
+              {wiederholungKurz(txt, task.wiederholung, task.wiederholung_intervall)}
             </span>
           )}
           {(() => {
@@ -2340,7 +2350,7 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             </span>
           )}
           {task.wiederholung && (
-            <span className="inline-flex items-center" title={wiederholungLabels(txt)[task.wiederholung]}>
+            <span className="inline-flex items-center" title={wiederholungLang(txt, task.wiederholung, task.wiederholung_intervall)}>
               <Repeat size={12} />
             </span>
           )}
@@ -3028,20 +3038,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
             />
           </div>
           {!subtaskParent && (
-            <div className="flex flex-col gap-1">
-              <label className="text-sm font-medium text-gray-700">{txt('Wiederholung')}</label>
-              <select
-                value={taskForm.wiederholung}
-                onChange={e => setTaskForm(f => ({ ...f, wiederholung: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
-              >
-                <option value="">{txt('Keine')}</option>
-                <option value="woechentlich">{txt('Jede Woche am gleichen Tag')}</option>
-                <option value="monatlich">{txt('Jeden Monat am gleichen Tag')}</option>
-                <option value="jaehrlich">{txt('Jedes Jahr am gleichen Tag')}</option>
-              </select>
-              <p className="text-xs text-gray-500">{txt('Beim Schliessen wird automatisch der Folge-Task mit der nächsten Fälligkeit erstellt.')}</p>
-            </div>
+            <WiederholungFeld
+              wert={taskForm.wiederholung}
+              onChange={wiederholung => setTaskForm(f => ({ ...f, wiederholung }))}
+              txt={txt}
+            />
           )}
           {!subtaskParent && folders.length > 0 && (
             <div className="flex flex-col gap-1">
@@ -3242,20 +3243,11 @@ export default function ProjektClient({ project: initialProject, initialTasks, i
                   />
                 </div>
                 {!detailTask.parent_task_id && (
-                  <div className="flex flex-col gap-1">
-                    <label className="text-sm font-medium text-gray-700">{txt('Wiederholung')}</label>
-                    <select
-                      value={detailForm.wiederholung}
-                      onChange={e => setDetailForm(f => ({ ...f, wiederholung: e.target.value }))}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
-                    >
-                      <option value="">{txt('Keine')}</option>
-                      <option value="woechentlich">{txt('Jede Woche am gleichen Tag')}</option>
-                      <option value="monatlich">{txt('Jeden Monat am gleichen Tag')}</option>
-                      <option value="jaehrlich">{txt('Jedes Jahr am gleichen Tag')}</option>
-                    </select>
-                    <p className="text-xs text-gray-500">{txt('Beim Schliessen wird automatisch der Folge-Task mit der nächsten Fälligkeit erstellt.')}</p>
-                  </div>
+                  <WiederholungFeld
+                    wert={detailForm.wiederholung}
+                    onChange={wiederholung => setDetailForm(f => ({ ...f, wiederholung }))}
+                    txt={txt}
+                  />
                 )}
                 {!detailTask.parent_task_id && folders.length > 0 && (
                   <div className="flex flex-col gap-1">

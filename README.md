@@ -326,6 +326,15 @@ Neben «Nach Datum» und «Nach Tags» gibt es die Sortierung **«Eigene Reihenf
 
 Neu ist eine Migration: `sql/modul/17_eigene_reihenfolge.sql`, in **jeder** Datenbank vor dem Code einspielen. Die Seiten laden die Aufgaben mit `*` und bekommen `position` damit von selbst.
 
+## Wiederholung mit freiem Rhythmus (seit v1.40.0)
+
+Neben «jede Woche», «jeden Monat» und «jedes Jahr» gibt es «Eigener Rhythmus …»: alle X Wochen, Monate oder Jahre (1 bis 99). `tasks.wiederholung` nennt die Einheit, `tasks.wiederholung_intervall` die Zahl (sql/modul/21, **vor** dem Code einspielen).
+
+- Gerechnet wird ab der bisherigen Fälligkeit, nicht ab dem Tag des Schliessens. Wer verspätet schliesst, bleibt im Takt: Es geht in ganzen Intervallen weiter, bis der Termin in der Zukunft liegt.
+- Der Folge-Task übernimmt den Rhythmus. Wechselt ein Aufruf die Regel, ohne das Intervall zu nennen, gilt wieder 1.
+- MCP: `wiederholung_intervall` in `create_task`, `update_task` und in der Ausgabe.
+- Prüfung der Terminrechnung: `npm run wiederholung-pruefen`.
+
 ## Angefangene Notiz geht nicht verloren (seit v1.31.0)
 
 Das Notizfeld hat eigene Knöpfe, der Task-Dialog unten sein «Speichern». Bis v1.30 ging Text im Notizfeld beim «Speichern» still verloren. Für die Nutzer:innen sah das aus wie «Notizen werden nicht gespeichert», obwohl die Datenbank jede Notiz annahm, die über «Anfügen» kam. Seither gilt:
