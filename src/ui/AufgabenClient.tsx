@@ -12,6 +12,7 @@ import { PrivateTagChips, PrivateTagFilter, PrivateTagWahl, PrivateTagsDialog } 
 import { usePrivateTags } from './usePrivateTags'
 import Input from './komponenten/Input'
 import TagAuswahl from './komponenten/TagAuswahl'
+import WiederholungFeld from './komponenten/WiederholungFeld'
 import { enterSpeichert } from './komponenten/enterSpeichert'
 import { createClient } from './supabaseBrowser'
 import { useAktualisierung } from './useAktualisierung'
@@ -20,6 +21,7 @@ import { TAG_CHIP_WAEHLBAR, passtZuTags, tagsVonTask, type TagFarbe, type TagMod
 import PersonenFilter, { filterePersonen, leererPersonenFilter } from './komponenten/PersonenFilter'
 import { machT, type Woerterbuch } from './texte'
 import { personMitHerkunft, zuweisbarFuerExterne, type ExternSicht } from './extern'
+import { wiederholungAusWert } from '../logik/wiederholung'
 import { hatFaelligkeit, istFaelligBis, istUeberfaelligAm, vergleicheFaelligkeit } from '../logik/faelligkeit'
 
 interface ProfileOption {
@@ -608,6 +610,11 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
       setTaskError(txt('Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum.'))
       return
     }
+    const rhythmus = wiederholungAusWert(taskForm.wiederholung)
+    if (rhythmus.intervall === null) {
+      setTaskError(txt('Der Rhythmus muss eine ganze Zahl von 1 bis 99 sein.'))
+      return
+    }
     setTaskLoading(true)
     const res = await fetch('/api/aufgaben/tasks', {
       method: 'POST',
@@ -619,7 +626,8 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
         assignee_id: taskForm.assignee_id || null,
         // Leer = ohne Fälligkeitsdatum
         due_date: taskForm.due_date || null,
-        wiederholung: taskForm.wiederholung || null,
+        wiederholung: rhythmus.regel,
+        wiederholung_intervall: rhythmus.intervall,
         folder_id: taskForm.folder_id || null,
         tag_ids: taskForm.tag_ids,
         // Im eigenen Projekt sieht ohnehin niemand sonst etwas
@@ -1073,20 +1081,11 @@ export default function AufgabenClient({ initialProjects, initialOffeneTasks, fo
               onChange={e => setTaskForm(f => ({ ...f, due_date: e.target.value }))}
             />
           </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-sm font-medium text-gray-700">{txt('Wiederholung')}</label>
-            <select
-              value={taskForm.wiederholung}
-              onChange={e => setTaskForm(f => ({ ...f, wiederholung: e.target.value }))}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[var(--pm-akzent,#1a5276)]"
-            >
-              <option value="">{txt('Keine')}</option>
-              <option value="woechentlich">{txt('Jede Woche am gleichen Tag')}</option>
-              <option value="monatlich">{txt('Jeden Monat am gleichen Tag')}</option>
-              <option value="jaehrlich">{txt('Jedes Jahr am gleichen Tag')}</option>
-            </select>
-            <p className="text-xs text-gray-500">{txt('Beim Schliessen wird automatisch der Folge-Task mit der nächsten Fälligkeit erstellt.')}</p>
-          </div>
+          <WiederholungFeld
+            wert={taskForm.wiederholung}
+            onChange={wiederholung => setTaskForm(f => ({ ...f, wiederholung }))}
+            txt={txt}
+          />
           {/* Ordner des gewählten Projekts; Ordner selbst werden in
               der Projektansicht verwaltet */}
           {projektOrdner.length > 0 && (

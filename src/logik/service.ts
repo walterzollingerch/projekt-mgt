@@ -3,6 +3,7 @@ import { istTagFarbe, type TagFarbe } from './tags'
 import { hostLesen, type HostPerson } from '../host'
 import { machT } from '../texte'
 import { hatFaelligkeit } from './faelligkeit'
+import { istIntervall, naechsteFaelligkeit, WIEDERHOLUNGEN, type Wiederholung } from './wiederholung'
 import { alsPosition, neuePositionen, MAX_GRUPPE } from './reihenfolge'
 import {
   sendTaskAssignedMail,
@@ -63,8 +64,7 @@ export const TASK_SELECT =
 // Resend-Limit ist 40 MB pro Mail — wir bleiben deutlich darunter
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
-export type Wiederholung = 'woechentlich' | 'monatlich' | 'jaehrlich'
-
+const UNGUELTIGES_INTERVALL = txt('Der Rhythmus muss eine ganze Zahl von 1 bis 99 sein.')
 const OHNE_DATUM_KEINE_WIEDERHOLUNG = txt(
   'Eine wiederkehrende Aufgabe braucht ein Fertigstellungsdatum — daraus wird der nächste Termin berechnet.')
 
@@ -75,7 +75,6 @@ function fertigstellungsdatum(wert: unknown): string | null | undefined {
   if (wert === undefined || wert === null || wert === '') return null
   return typeof wert === 'string' && DATE_RE.test(wert) ? wert : undefined
 }
-const WIEDERHOLUNGEN: Wiederholung[] = ['woechentlich', 'monatlich', 'jaehrlich']
 
 /** Name und Adresse nachschlagen — über die App (`host.personen`), sonst im Verzeichnis */
 async function personenLaden(supabase: Db, ids: (string | null | undefined)[]): Promise<HostPerson[]> {
@@ -121,34 +120,6 @@ interface Akteur {
 async function akteurVon(supabase: Db, userId: string, fallback: string): Promise<Akteur> {
   const [data] = await personenLaden(supabase, [userId])
   return { name: data?.full_name ?? fallback, email: data?.email ?? null }
-}
-
-// Nächste Fälligkeit gemäss Regel, ausgehend von der bisherigen
-// Fälligkeit; liegt das Ergebnis nicht in der Zukunft (Task wurde
-// verspätet geschlossen), wird weitergeschaltet bis es das tut.
-// Monatlich: gleicher Tag, auf Monatsende geklemmt (31. → 28./30.).
-export function naechsteFaelligkeit(dueDate: string, regel: Wiederholung): string {
-  const heute = new Date()
-  heute.setHours(0, 0, 0, 0)
-  const d = new Date(`${dueDate}T00:00:00`)
-  const zielTag = d.getDate()
-  do {
-    if (regel === 'woechentlich') {
-      d.setDate(d.getDate() + 7)
-    } else if (regel === 'monatlich') {
-      d.setDate(1)
-      d.setMonth(d.getMonth() + 1)
-      const letzterTag = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
-      d.setDate(Math.min(zielTag, letzterTag))
-    } else {
-      d.setDate(1)
-      d.setFullYear(d.getFullYear() + 1)
-      const letzterTag = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
-      d.setDate(Math.min(zielTag, letzterTag))
-    }
-  } while (d <= heute)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 // ------------------------------------------------------------
@@ -689,6 +660,8 @@ export interface CreateTaskInput {
   assignee_id?: unknown
   due_date?: unknown
   wiederholung?: unknown
+  /** Jede wievielte Woche usw. (sql/modul/21), 1 bis 99; ohne Angabe 1 */
+  wiederholung_intervall?: unknown
   parent_task_id?: unknown
   folder_id?: unknown
   tag_ids?: unknown
@@ -733,6 +706,8 @@ export async function createTask(
     return fail(400, 'Ungültiger Zuständiger.')
   if (wiederholung && !WIEDERHOLUNGEN.includes(wiederholung as Wiederholung))
     return fail(400, 'Ungültige Wiederholung.')
+  const intervall = input.wiederholung_intervall ?? 1
+  if (!istIntervall(intervall)) return fail(400, UNGUELTIGES_INTERVALL)
   if (parent_task_id && (typeof parent_task_id !== 'string' || !UUID_RE.test(parent_task_id)))
     return fail(400, 'Ungültiger Mutter-Task.')
   if (folder_id && (typeof folder_id !== 'string' || !UUID_RE.test(folder_id)))
@@ -761,6 +736,7 @@ export async function createTask(
       // Unter-Tasks wiederholen sich nicht — der Folge-Task eines
       // Mutter-Tasks entsteht ohne Unter-Tasks
       wiederholung: parent_task_id ? null : ((wiederholung as Wiederholung) || null),
+      wiederholung_intervall: wiederholung && !parent_task_id ? intervall : 1,
       parent_task_id: (parent_task_id as string) || null,
       // Unter-Tasks übernehmen den Ordner des Mutter-Tasks (DB-Trigger)
       folder_id: parent_task_id ? null : ((folder_id as string) || null),
@@ -821,6 +797,8 @@ export interface UpdateTaskInput {
   assignee_id?: unknown
   due_date?: unknown
   wiederholung?: unknown
+  /** Jede wievielte Woche usw. (sql/modul/21), 1 bis 99; ohne Angabe 1 */
+  wiederholung_intervall?: unknown
   folder_id?: unknown
   project_id?: unknown
   tag_ids?: unknown
@@ -857,7 +835,7 @@ export async function updateTask(
   // Bisherigen Stand laden (für Änderungs-Diff, Umhängen und Mails)
   const { data: current } = await supabase
     .from('tasks')
-    .select('id, titel, due_date, wiederholung, assignee_id, status, project_id, parent_task_id, vertraulich')
+    .select('id, titel, due_date, wiederholung, wiederholung_intervall, assignee_id, status, project_id, parent_task_id, vertraulich')
     .eq('id', id)
     .single()
   if (!current) return fail(404, 'Task nicht gefunden.')
@@ -868,6 +846,7 @@ export async function updateTask(
     assignee_id?: string | null
     due_date?: string | null
     wiederholung?: Wiederholung | null
+    wiederholung_intervall?: number
     folder_id?: string | null
     project_id?: string
     vertraulich?: boolean
@@ -901,6 +880,14 @@ export async function updateTask(
     if (input.wiederholung !== null && !WIEDERHOLUNGEN.includes(input.wiederholung as Wiederholung))
       return fail(400, 'Ungültige Wiederholung.')
     payload.wiederholung = input.wiederholung as Wiederholung | null
+    // Andere Regel ohne Intervall: «alle 3 Wochen» → «monatlich» heisst
+    // jeden Monat, nicht alle 3 Monate
+    if (payload.wiederholung !== current.wiederholung) payload.wiederholung_intervall = 1
+  }
+  if (input.wiederholung_intervall !== undefined && input.wiederholung_intervall !== null) {
+    if (!istIntervall(input.wiederholung_intervall)) return fail(400, UNGUELTIGES_INTERVALL)
+    const regel = 'wiederholung' in payload ? payload.wiederholung : current.wiederholung
+    payload.wiederholung_intervall = regel ? input.wiederholung_intervall : 1
   }
   // Der Folge-Task einer Wiederholung wird aus der Fälligkeit
   // berechnet — beides zusammen betrachten, egal welches der beiden
@@ -1167,8 +1154,9 @@ export async function updateTask(
         titel: task.titel,
         beschreibung: task.beschreibung,
         assignee_id: task.assignee_id,
-        due_date: naechsteFaelligkeit(task.due_date, task.wiederholung as Wiederholung),
+        due_date: naechsteFaelligkeit(task.due_date, task.wiederholung as Wiederholung, task.wiederholung_intervall),
         wiederholung: task.wiederholung,
+        wiederholung_intervall: task.wiederholung_intervall,
         // Der Folge-Task bleibt im gleichen Ordner — und an derselben
         // Stelle der eigenen Reihenfolge
         folder_id: task.folder_id,

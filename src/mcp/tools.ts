@@ -182,6 +182,7 @@ interface RohTask {
   status: string
   due_date: string | null
   wiederholung?: string | null
+  wiederholung_intervall?: number | null
   parent_task_id?: string | null
   folder_id?: string | null
   closed_at?: string | null
@@ -209,6 +210,8 @@ function taskAusgabe(t: RohTask, projekte: NamenKarte, personen: NamenKarte, ord
     ohne_faelligkeit: !hatFaelligkeit(t.due_date),
     ueberfaellig: t.status === 'offen' && istUeberfaelligAm(t.due_date, heute()),
     wiederholung: t.wiederholung ?? null,
+    // Jede wievielte Woche usw. (sql/modul/21); null = keine Wiederholung
+    wiederholung_intervall: t.wiederholung ? t.wiederholung_intervall ?? 1 : null,
     vertraulich: !!t.vertraulich,
     projekt: { id: t.project_id, name: projekte.get(t.project_id) ?? null },
     ordner: t.folder_id ? { id: t.folder_id, name: ordner.get(t.folder_id) ?? null } : null,
@@ -304,7 +307,7 @@ async function taskIdsMitTags(supabase: Db, tagIds: string[]): Promise<string[]>
   return [...new Set((data ?? []).map(z => z.task_id))]
 }
 
-const TASK_FELDER = 'id, project_id, titel, beschreibung, assignee_id, due_date, status, wiederholung, parent_task_id, folder_id, position, vertraulich, closed_at, created_by, created_at, updated_at'
+const TASK_FELDER = 'id, project_id, titel, beschreibung, assignee_id, due_date, status, wiederholung, wiederholung_intervall, parent_task_id, folder_id, position, vertraulich, closed_at, created_by, created_at, updated_at'
 
 /**
  * Wertliste für den PostgREST-Filter `not.in`. Wird für die
@@ -864,6 +867,7 @@ export const TOOLS: ToolDef[] = [
         beschreibung: { type: 'string' },
         assignee_id: { type: 'string', description: 'Profil-ID der zuständigen Person (muss Projektmitglied sein)' },
         wiederholung: { type: 'string', enum: ['woechentlich', 'monatlich', 'jaehrlich'], description: 'Beim Schliessen entsteht automatisch die nächste Aufgabe' },
+        wiederholung_intervall: { type: 'integer', minimum: 1, maximum: 99, description: 'Nur mit wiederholung: jede wievielte Woche, jeder wievielte Monat, jedes wievielte Jahr. 1 = jede(r) (Standard); woechentlich mit 3 = alle 3 Wochen' },
         folder_id: { type: 'string', description: 'Ordner innerhalb des Projekts' },
         tag_ids: { type: 'array', items: { type: 'string' }, description: 'Tags der Aufgabe (IDs aus list_tags; müssen zur Firma des Projekts gehören)' },
         parent_task_id: { type: 'string', description: 'Macht die Aufgabe zur Unter-Aufgabe dieser Aufgabe' },
@@ -894,6 +898,7 @@ export const TOOLS: ToolDef[] = [
         assignee_id: args.assignee_id,
         due_date: args.faellig_am,
         wiederholung: args.wiederholung,
+        wiederholung_intervall: args.wiederholung_intervall,
         folder_id: args.folder_id,
         tag_ids: 'tag_ids' in args ? tagIdsAusArgs(args) : undefined,
         parent_task_id: args.parent_task_id,
@@ -916,6 +921,7 @@ export const TOOLS: ToolDef[] = [
         faellig_am: { type: ['string', 'null'], description: 'YYYY-MM-DD; null = Fälligkeitsdatum entfernen (nicht bei wiederkehrenden Aufgaben)' },
         assignee_id: { type: ['string', 'null'], description: 'null = Zuständigkeit entfernen' },
         wiederholung: { type: ['string', 'null'], enum: ['woechentlich', 'monatlich', 'jaehrlich', null] },
+        wiederholung_intervall: { type: 'integer', minimum: 1, maximum: 99, description: 'Nur mit wiederholung: jede wievielte Woche, jeder wievielte Monat, jedes wievielte Jahr. 1 = jede(r) (Standard); woechentlich mit 3 = alle 3 Wochen' },
         folder_id: { type: ['string', 'null'], description: 'null = aus dem Ordner nehmen' },
         tag_ids: { type: 'array', items: { type: 'string' }, description: 'Ersetzt die Tags der Aufgabe (leere Liste = alle Tags entfernen)' },
         project_id: { type: 'string', description: 'Zielprojekt beim Umhängen' },
@@ -938,6 +944,7 @@ export const TOOLS: ToolDef[] = [
       if ('faellig_am' in args) eingabe.due_date = args.faellig_am
       if ('assignee_id' in args) eingabe.assignee_id = args.assignee_id
       if ('wiederholung' in args) eingabe.wiederholung = args.wiederholung
+      if ('wiederholung_intervall' in args) eingabe.wiederholung_intervall = args.wiederholung_intervall
       if ('folder_id' in args) eingabe.folder_id = args.folder_id
       if ('position' in args) eingabe.position = args.position
       if ('tag_ids' in args) eingabe.tag_ids = tagIdsAusArgs(args)
